@@ -1,0 +1,1012 @@
+---
+title: "Mapping Census Data with R"
+subtitle: "Geometry in tidycensus requests, choropleth maps with ggplot2 and tmap, color palettes, classification methods, and small multiples."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 6
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+library(sf)
+library(tmap)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API or the Census Bureau's boundary files.
+# Students make the live requests in their own analysis.qmd. To refresh one,
+# run its commented request and write_rds() line.
+
+# dc_income <- get_acs(geography = "tract", variables = "B19013_001",
+#                      state = "DC", year = 2020, geometry = TRUE)
+# write_rds(dc_income, "data/dc_income.rds", compress = "xz")
+dc_income <- read_rds("data/dc_income.rds")
+
+# hennepin_race <- get_decennial(geography = "tract", state = "MN",
+#                                county = "Hennepin",
+#                                variables = c(Hispanic = "P2_002N",
+#                                              White = "P2_005N",
+#                                              Black = "P2_006N",
+#                                              Native = "P2_007N",
+#                                              Asian = "P2_008N"),
+#                                summary_var = "P2_001N", year = 2020,
+#                                geometry = TRUE) |>
+#   mutate(percent = 100 * (value / summary_value))
+# write_rds(hennepin_race, "data/hennepin_race.rds", compress = "xz")
+hennepin_race <- read_rds("data/hennepin_race.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 6: Mapping Census data with R](https://walker-data.com/census-r/mapping-census-data-with-r.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to request Census data together with the shapes of the places it describes, map it as a choropleth with **ggplot2** and with **tmap**, and see how missing estimates, color palettes, and the choice of classes change what a map says.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `mapping-census-data`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Mapping Census Data with R"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named mapping-census-data. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Mapping Census Data with R\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Data from the United States Census Bureau are commonly visualized using maps, given that Census and ACS data are aggregated to enumeration units. Notably, **tidycensus** enables R users to download *simple feature geometry* for common geographies, linking demographic information with their geographic locations in a dataset.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tidycensus](https://walker-data.com/tidycensus/)**, **[sf](https://r-spatial.github.io/sf/)**, and **[tmap](https://r-tmap.github.io/tmap/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tidycensus, sf, and tmap, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+library(sf)
+library(tmap)
+
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+As discussed in the previous chapter, the option `tigris_use_cache = TRUE` is used to cache the downloaded geographic data on the user's computer. The book drew its maps with version 3 of **tmap**, and you have version 4, which renamed many arguments, so the **tmap** code in this tutorial does not match the book's.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html), and activate the key from the email which the Census Bureau sends you.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page, and activate the key from the email which the Census Bureau sends you. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+tidycensus wraps several common geographic data functions in the **tigris** package to allow R users to return simple feature geometry pre-linked to downloaded demographic data with a single function call. The numbers come from the Census API, which is why you need the key, and the shapes come from the Census Bureau's boundary files, which need none.
+
+## Income in Washington, DC
+
+A table of Census tracts says nothing about where each tract is. This topic asks for the median household income of every tract in the District of Columbia, along with each tract's shape, and puts the numbers on a map.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get median household income, `B19013_001`, for every Census tract in the District of Columbia from the 2016-2020 5-year ACS, and, in the same request, the geometry of each tract. Save the result as `dc_income`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get median household income, B19013_001, for every Census tract in the District of Columbia from the 2016-2020 5-year ACS, and, in the same request, the geometry of each tract. Save the result as dc_income, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dc_income <- get_acs(
+  geography = "tract",
+  variables = "B19013_001",
+  state = "DC",
+  year = 2020,
+  geometry = TRUE
+)
+
+dc_income
+```
+
+```{r}
+#| label: income-in-washington-dc-1-answer
+#| echo: false
+dc_income
+```
+
+###
+
+The `geometry` column contains polygon feature geometry for each Census tract, allowing for a linking of the estimates and margins of error with their corresponding locations in Washington, DC. The lines above the table report 206 features, one per tract, with coordinates in NAD83, the system in which the Census Bureau stores all of its boundary files.
+
+### Exercise 2
+
+In that chunk, replace the line that prints `dc_income` with a map, made with **[ggplot2](https://ggplot2.tidyverse.org/)**, in which each tract is filled with a color that depends on its `estimate`. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: income-in-washington-dc-2
+#| echo: false
+learnr2::question(
+  "In that chunk, replace the line that prints dc_income with a map, made with ggplot2, in which each tract is filled with a color that depends on its estimate. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dc_income <- get_acs(
+  geography = "tract",
+  variables = "B19013_001",
+  state = "DC",
+  year = 2020,
+  geometry = TRUE
+)
+
+ggplot(dc_income, aes(fill = estimate)) +
+  geom_sf()
+```
+
+```{r}
+#| label: income-in-washington-dc-2-answer
+#| echo: false
+ggplot(dc_income, aes(fill = estimate)) +
+  geom_sf()
+```
+
+###
+
+Choropleth maps use shading to represent how underlying data values vary by feature in a spatial dataset. On yours, the lightest blues mark the highest incomes, and a handful of tracts are gray.
+
+### Exercise 3
+
+The request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the code that draws the map, so that the chunk only creates `dc_income`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-3
+#| echo: false
+learnr2::question(
+  "The request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the code that draws the map, so that the chunk only creates dc_income. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dc_income <- get_acs(
+  geography = "tract",
+  variables = "B19013_001",
+  state = "DC",
+  year = 2020,
+  geometry = TRUE
+)
+```
+
+###
+
+Traditionally, getting "spatial" Census data requires a tedious multi-step process that can involve several software platforms. `geometry = TRUE` combines the automated data download functionality of tidycensus and tigris to allow R users to bypass this process entirely.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the saved object.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the saved object. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Your one request returned the numbers and the shapes together. The key argument to accomplish this is `geometry = TRUE`, which is available in the core data download functions in tidycensus, `get_acs()`, `get_decennial()`, and `get_estimates()`.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+In many instances, an analyst may possess data that is available at a Census geography but is not available through the ACS or decennial Census. In these cases, Census shapes obtained with **tigris** can be joined to tabular data and then visualized.
+
+### Exercise 6
+
+The gray tracts on your map are tracts with no estimate. Add a new chunk that counts the tracts of `dc_income` by whether the estimate is missing and whether the margin of error is missing. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-6
+#| echo: false
+learnr2::question(
+  "The gray tracts on your map are tracts with no estimate. Add a new chunk that counts the tracts of dc_income by whether the estimate is missing and whether the margin of error is missing. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: income-in-washington-dc-6-answer
+#| echo: true
+dc_income |>
+  st_drop_geometry() |>
+  count(no_estimate = is.na(estimate), no_moe = is.na(moe))
+```
+
+###
+
+Five tracts have neither an estimate nor a margin of error, and they are the five gray tracts. Two more have an estimate with no margin of error, which no ordinary ACS estimate should lack.
+
+### Exercise 7
+
+Replace the code in that chunk so that it shows the seven tracts with no margin of error: the name, the estimate, and the margin of error of each. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it shows the seven tracts with no margin of error: the name, the estimate, and the margin of error of each. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: income-in-washington-dc-7-answer
+#| echo: true
+dc_income |>
+  st_drop_geometry() |>
+  filter(is.na(moe)) |>
+  select(NAME, estimate, moe)
+```
+
+###
+
+The two estimates are both exactly \$250,001, the value the Census Bureau reports for any median above \$250,000, so all we know of those two tracts is that they are the richest in the District. The five tracts with no estimate have too few households in the sample for a median, and Tract 9800, the largest gray shape on the map, is the National Mall.
+
+### Exercise 8
+
+Replace the code in that chunk so that it shows the five tracts whose margin of error is largest as a percent of the estimate: the name, the estimate, the margin of error, and that percent. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it shows the five tracts whose margin of error is largest as a percent of the estimate: the name, the estimate, the margin of error, and that percent. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: income-in-washington-dc-8-answer
+#| echo: true
+dc_income |>
+  st_drop_geometry() |>
+  mutate(moe_pct = round(100 * moe / estimate)) |>
+  slice_max(moe_pct, n = 5) |>
+  select(NAME, estimate, moe, moe_pct)
+```
+
+###
+
+The median household income of Tract 98.02 is \$54,432, give or take \$50,966. A choropleth map shows only the estimates, and in 17 of the 199 tracts which have a margin of error, the margin is more than half of the estimate.
+
+### Exercise 9
+
+Replace the code in that chunk so that it maps `dc_income` again, this time with a sequential color palette, from [ColorBrewer](https://colorbrewer2.org/), in which darker colors mean higher incomes. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: income-in-washington-dc-9
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it maps dc_income again, this time with a sequential color palette, from ColorBrewer, in which darker colors mean higher incomes. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: income-in-washington-dc-9-answer
+#| echo: true
+ggplot(dc_income, aes(fill = estimate)) +
+  geom_sf() +
+  scale_fill_distiller(palette = "Greens", direction = 1)
+```
+
+###
+
+**Sequential** color palettes use either a single hue or related hues then modify the color lightness or intensity to generate a sequence of colors. Ours is the ColorBrewer palette named Greens, and the darkest tracts, the richest, are now plainly in the northwest of the District.
+
+### Exercise 10
+
+Improve the map. Remove the grid and the axes, draw the tract borders as thin white lines, and show the numbers in the legend as dollars. Add a title, a title for the legend, and a caption which names the source and says what the gray tracts are. Add a subtitle which states the main thing you learn from the map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: income-in-washington-dc-10
+#| echo: false
+learnr2::question(
+  "Improve the map. Remove the grid and the axes, draw the tract borders as thin white lines, and show the numbers in the legend as dollars. Add a title, a title for the legend, and a caption which names the source and says what the gray tracts are. Add a subtitle which states the main thing you learn from the map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: income-in-washington-dc-10-answer
+#| echo: true
+ggplot(dc_income, aes(fill = estimate)) +
+  geom_sf(color = "white", linewidth = 0.1) +
+  scale_fill_distiller(
+    palette = "Greens",
+    direction = 1,
+    labels = scales::label_dollar()
+  ) +
+  theme_void() +
+  labs(
+    title = "Median household income by Census tract in Washington, DC",
+    subtitle = "Incomes are highest in the northwest and lowest in the southeast",
+    fill = "ACS estimate",
+    caption = "Source: 2016-2020 5-year ACS, US Census Bureau. Gray tracts have no estimate."
+  )
+```
+
+###
+
+The `labs()` function can then be used to add a title, caption, and better legend label to the plot. Finally, **ggplot2** cartographers will often want to use the `theme_void()` function to remove the background and gridlines from the map.
+
+### Exercise 11
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Map median household income in Washington, DC
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: income-in-washington-dc-11
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Map median household income in Washington, DC In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c81d2e (HEAD -> main, origin/main) Map median household income in Washington, DC
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+Cartographers exporting maps made with **ggplot2** will likely want to use the `ggsave()` command. If `theme_void()` is used for the map, however, the cartographer may want to supply a color to the `bg` parameter, as it would otherwise default to `"transparent"` for that theme.
+
+## Race and ethnicity in Hennepin County
+
+Hennepin County, Minnesota, is Minneapolis and its western suburbs. This topic maps the county's five largest racial and ethnic groups, tract by tract, with **tmap**, and finds that the same numbers can make very different maps.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that uses **tidycensus** to get, from the 2020 decennial Census, the population of five groups in every Census tract of Hennepin County, Minnesota, together with the geometry of each tract. The groups are Hispanic, `P2_002N`, and four groups that are not Hispanic: White, `P2_005N`, Black, `P2_006N`, Native, `P2_007N`, and Asian, `P2_008N`. In the request itself, name the variables `Hispanic`, `White`, `Black`, `Native`, and `Asian`, and ask for the total population, `P2_001N`, as a summary variable. Save the result as `hennepin_race`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tidycensus to get, from the 2020 decennial Census, the population of five groups in every Census tract of Hennepin County, Minnesota, together with the geometry of each tract. The groups are Hispanic, P2_002N, and four groups that are not Hispanic: White, P2_005N, Black, P2_006N, Native, P2_007N, and Asian, P2_008N. In the request itself, name the variables Hispanic, White, Black, Native, and Asian, and ask for the total population, P2_001N, as a summary variable. Save the result as hennepin_race, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+hennepin_race <- get_decennial(
+  geography = "tract",
+  state = "MN",
+  county = "Hennepin",
+  variables = c(
+    Hispanic = "P2_002N",
+    White = "P2_005N",
+    Black = "P2_006N",
+    Native = "P2_007N",
+    Asian = "P2_008N"
+  ),
+  summary_var = "P2_001N",
+  year = 2020,
+  geometry = TRUE
+)
+
+hennepin_race
+```
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-1-answer
+#| echo: false
+hennepin_race |>
+  select(-percent)
+```
+
+###
+
+The table has 1,645 rows, one for each of five groups in each of 329 tracts, so the shape of every tract appears five times. A decennial count is in a column named `value`, with no margin of error, and the tract's total population is in `summary_value`.
+
+### Exercise 2
+
+In that chunk, add a column to `hennepin_race` named `percent`: each group's share of its tract's total population, as a percent. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-2
+#| echo: false
+learnr2::question(
+  "In that chunk, add a column to hennepin_race named percent: each group's share of its tract's total population, as a percent. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+hennepin_race <- get_decennial(
+  geography = "tract",
+  state = "MN",
+  county = "Hennepin",
+  variables = c(
+    Hispanic = "P2_002N",
+    White = "P2_005N",
+    Black = "P2_006N",
+    Native = "P2_007N",
+    Asian = "P2_008N"
+  ),
+  summary_var = "P2_001N",
+  year = 2020,
+  geometry = TRUE
+) |>
+  mutate(percent = 100 * (value / summary_value))
+
+hennepin_race
+```
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-2-answer
+#| echo: false
+hennepin_race
+```
+
+###
+
+Choropleth maps are a core part of the Census data analyst's toolkit, but they are not ideal for every application. In particular, choropleth maps are best suited for visualizing rates, percentages, or statistical values that are normalized for the population of areal units.
+
+### Exercise 3
+
+Delete the line that prints `hennepin_race`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-3
+#| echo: false
+learnr2::question(
+  "Delete the line that prints hennepin_race, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+hennepin_race <- get_decennial(
+  geography = "tract",
+  state = "MN",
+  county = "Hennepin",
+  variables = c(
+    Hispanic = "P2_002N",
+    White = "P2_005N",
+    Black = "P2_006N",
+    Native = "P2_007N",
+    Asian = "P2_008N"
+  ),
+  summary_var = "P2_001N",
+  year = 2020,
+  geometry = TRUE
+) |>
+  mutate(percent = 100 * (value / summary_value))
+```
+
+###
+
+For **ggplot2** users, `geom_sf()` offers a familiar interface for mapping data obtained from the US Census Bureau. However, **ggplot2** is far from the only option for cartographic visualization in R.
+
+### Exercise 4
+
+Add a new chunk that keeps only the rows of `hennepin_race` for the Black population and, with **tmap**, maps those tracts, each filled with a color that depends on `percent`. Use the defaults. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-4
+#| echo: false
+learnr2::question(
+  "Add a new chunk that keeps only the rows of hennepin_race for the Black population and, with tmap, maps those tracts, each filled with a color that depends on percent. Use the defaults. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-4-answer
+#| echo: true
+hennepin_race |>
+  filter(variable == "Black") |>
+  tm_shape() +
+  tm_polygons(fill = "percent")
+```
+
+###
+
+You'll notice that **tmap** uses a classed color scheme rather than the continuous palette used by **ggplot2**, by default. In this example, data classes change every 20 percent.
+
+### Exercise 5
+
+Replace the code in that chunk so that it counts how many tracts fall in each of the map's five classes of percent Black: 0 up to 20, 20 up to 40, and so on. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it counts how many tracts fall in each of the map's five classes of percent Black: 0 up to 20, 20 up to 40, and so on. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-5-answer
+#| echo: true
+hennepin_race |>
+  st_drop_geometry() |>
+  filter(variable == "Black") |>
+  count(class = cut(percent, breaks = seq(0, 100, 20), right = FALSE))
+```
+
+###
+
+The lowest class holds 257 of the 329 tracts. In turn, variation within this bucket is not visible on the map given that most tracts fall into one class.
+
+### Exercise 6
+
+Replace the code in that chunk so that it draws the map again with different classes: quantiles, in which each of five classes holds the same number of tracts. Use a sequential palette of purples. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it draws the map again with different classes: quantiles, in which each of five classes holds the same number of tracts. Use a sequential palette of purples. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-6-answer
+#| echo: true
+hennepin_race |>
+  filter(variable == "Black") |>
+  tm_shape() +
+  tm_polygons(
+    fill = "percent",
+    fill.scale = tm_scale_intervals(
+      style = "quantile",
+      n = 5,
+      values = "brewer.purples"
+    )
+  )
+```
+
+###
+
+Switching from the default classification scheme to quantiles reveals additional neighborhood-level heterogeneity in Hennepin County's Black population in suburban areas. However, it does mask some heterogeneity in Minneapolis as the top class now includes values ranging from 21 percent to 88 percent.
+
+### Exercise 7
+
+Jenks natural breaks is a third way to make classes: an algorithm chooses the breaks so that the values within each class are as alike as possible. Change the map so that its five classes are made that way. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-7
+#| echo: false
+learnr2::question(
+  "Jenks natural breaks is a third way to make classes: an algorithm chooses the breaks so that the values within each class are as alike as possible. Change the map so that its five classes are made that way. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-7-answer
+#| echo: true
+hennepin_race |>
+  filter(variable == "Black") |>
+  tm_shape() +
+  tm_polygons(
+    fill = "percent",
+    fill.scale = tm_scale_intervals(
+      style = "jenks",
+      n = 5,
+      values = "brewer.purples"
+    )
+  )
+```
+
+###
+
+![](images/fig-sequential-palette.png){fig-alt="Seven shades of purple in a row, from very light on the left to dark on the right." width=60%}
+
+The breaks now fall near 9, 21, 37, and 61 percent, so the tracts which shared the top quantile class, from 21 to 88 percent, are now split among three classes. An example single-hue palette is the "Purples" ColorBrewer palette used in the map above.
+
+### Exercise 8
+
+Replace the code in that chunk so that it maps all five groups at once: one small map per group, all sharing one set of six quantile classes and one sequential palette of blues. Leave out the tract borders, which crowd a small map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it maps all five groups at once: one small map per group, all sharing one set of six quantile classes and one sequential palette of blues. Leave out the tract borders, which crowd a small map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-8-answer
+#| echo: true
+tm_shape(hennepin_race) +
+  tm_polygons(
+    fill = "percent",
+    col = NULL,
+    fill.scale = tm_scale_intervals(
+      style = "quantile",
+      n = 6,
+      values = "brewer.blues"
+    )
+  ) +
+  tm_facets(by = "variable")
+```
+
+###
+
+The faceted maps do a good job of showing variations in each group in comparative context. However, the common legend and classification scheme used means that within-group variation is suppressed relative to the need to show consistent comparisons between groups.
+
+### Exercise 9
+
+Improve the maps. Add a title, a title for the legend, and, beside the legend, a credit which names the source. Add a subtitle, as a second and smaller title, which states the main thing you learn from the maps. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-9
+#| echo: false
+learnr2::question(
+  "Improve the maps. Add a title, a title for the legend, and, beside the legend, a credit which names the source. Add a subtitle, as a second and smaller title, which states the main thing you learn from the maps. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-hennepin-county-9-answer
+#| echo: true
+#| fig-width: 8
+#| fig-height: 5.5
+tm_shape(hennepin_race) +
+  tm_polygons(
+    fill = "percent",
+    col = NULL,
+    fill.scale = tm_scale_intervals(
+      style = "quantile",
+      n = 6,
+      values = "brewer.blues"
+    ),
+    fill.legend = tm_legend(title = "Percent of tract")
+  ) +
+  tm_facets(by = "variable") +
+  tm_title("Race and ethnicity in Hennepin County, Minnesota") +
+  tm_title(
+    "White residents are more than half the population in 260 of 329 tracts",
+    size = 0.9
+  ) +
+  tm_credits(
+    "Source: 2020 decennial Census,\nUS Census Bureau",
+    position = tm_pos_out("right", "center")
+  ) +
+  tm_layout(component.autoscale = FALSE)
+```
+
+###
+
+In turn, the "White" subplot shows little variation among Census tracts in Hennepin County given the large size of that group in the area. White residents are 66% of the county's 1,281,565 people, and 262 of the 329 tracts fall in the top class of the White map.
+
+## Summary
+
+This tutorial covered [Chapter 6: Mapping Census data with R](https://walker-data.com/census-r/mapping-census-data-with-r.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to request Census data together with the shapes of the places it describes, map it as a choropleth with **ggplot2** and with **tmap**, and see how missing estimates, color palettes, and the choice of classes change what a map says.
+
+For more on **tmap**, read the chapter [Making maps with R](https://r.geocompx.org/adv-map) in *Geocomputation with R*, which uses version 4. To choose a palette, try [ColorBrewer](https://colorbrewer2.org/), which the book itself links to.
+
+Many sentences in this tutorial, and its figure, come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two maps: median household income in Washington, DC, and five groups in Hennepin County. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two maps: median household income in Washington, DC, and five groups in Hennepin County. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/mapping-census-data/blob/main/analysis.qmd
+```
+
+###
+
+In Chapter 5, you learned how to quickly visualize geographic data obtained with tigris on an interactive map by using the `mapview()` function in the **mapview** package. The `mapview()` function also includes a parameter `zcol` that takes a column in the dataset as an argument, and visualizes that column with an interactive choropleth map.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/mapping-census-data/
+```
+
+###
+
+An alternative commonly used to visualize count data is the **graduated symbol map**. Graduated symbol maps use shapes referenced to geographic units that are sized relative to a data attribute.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "mapping-census-data")
+```

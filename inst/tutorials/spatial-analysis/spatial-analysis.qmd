@@ -1,0 +1,1009 @@
+---
+title: "Spatial Analysis with US Census Data"
+subtitle: "Spatial overlay and spatial predicates with sf, then spatial neighborhoods, Moran's I, and hot spots with spdep."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 7
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(sf)
+library(spdep)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once from the Census Bureau and saved, so
+# that this tutorial renders without the web. Students make the live requests
+# in their own analysis.qmd. To refresh one, run its commented request and
+# write_rds() line.
+
+# ks_mo_counties <- counties(c("KS", "MO"), cb = TRUE, year = 2020) |>
+#   st_transform(8528)
+# write_rds(ks_mo_counties, "data/ks_mo_counties.rds", compress = "xz")
+ks_mo_counties <- read_rds("data/ks_mo_counties.rds")
+
+# kc_metro <- core_based_statistical_areas(cb = TRUE, year = 2020) |>
+#   filter(str_detect(NAME, "Kansas City")) |>
+#   st_transform(8528)
+# write_rds(kc_metro, "data/kc_metro.rds", compress = "xz")
+kc_metro <- read_rds("data/kc_metro.rds")
+
+# dallas_raw <- get_acs(geography = "tract", variables = "B01002_001",
+#                       state = "TX", county = "Dallas", year = 2020,
+#                       geometry = TRUE)
+# write_rds(dallas_raw, "data/dallas_raw.rds", compress = "xz")
+dallas_raw <- read_rds("data/dallas_raw.rds")
+
+# dallas_raw is what the request returns. Students name it dallas_tracts, and
+# then add two steps to the request, which give the object used from then on.
+dallas_tracts <- dallas_raw |>
+  st_transform(32138) |>
+  drop_na(estimate)
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 7: Spatial analysis with US Census data](https://walker-data.com/census-r/spatial-analysis-with-us-census-data.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to use spatial overlay and spatial predicates in **sf** to find the Census shapes that lie within a larger one, and use spatial neighborhoods, spatial weights, and measures of spatial autocorrelation in **spdep** to find where a Census variable clusters.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `spatial-analysis`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Spatial Analysis with US Census Data"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named spatial-analysis. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Spatial Analysis with US Census Data\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A very common use-case of spatial data from the US Census Bureau is *spatial analysis*. Spatial analysis refers to the performance of analytic tasks that explicitly incorporate the spatial properties of a dataset.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tidycensus](https://walker-data.com/tidycensus/)**, **[tigris](https://github.com/walkerke/tigris)**, **[sf](https://r-spatial.github.io/sf/)**, and **[spdep](https://r-spatial.github.io/spdep/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tidycensus, tigris, sf, and spdep, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(sf)
+library(spdep)
+
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+In addition to the simpler representation of vector spatial data in R, as discussed in previous chapters, **sf** also includes significant functionality for spatial data analysis that integrates seamlessly with tidyverse tools. The workhorse package for exploratory spatial data analysis in R is **spdep**, which includes a wide range of tools for exploring and modeling spatial data.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page. After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+The first topic downloads boundary files with **tigris**, which needs no key. The second makes a request to the Census API with **tidycensus**, which cannot begin without one.
+
+## Counties around Kansas City
+
+The Census Bureau groups counties into metropolitan areas, but its county files do not say which county belongs to which. This topic works out which counties of Kansas and Missouri make up the Kansas City metropolitan area, using nothing but the shapes.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tigris** to get the cartographic boundaries of the counties of Kansas and Missouri for 2020. Transform the result to the projected coordinate reference system with the EPSG code `8528`, which was made for the Kansas City region. Save it as `ks_mo_counties`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tigris to get the cartographic boundaries of the counties of Kansas and Missouri for 2020. Transform the result to the projected coordinate reference system with the EPSG code 8528, which was made for the Kansas City region. Save it as ks_mo_counties, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ks_mo_counties <- counties(c("KS", "MO"), cb = TRUE, year = 2020) |>
+  st_transform(8528)
+
+ks_mo_counties
+```
+
+```{r}
+#| label: counties-around-kansas-city-1-answer
+#| echo: false
+ks_mo_counties
+```
+
+###
+
+Spatial datasets obtained with **tigris** or **tidycensus** will by default share the same geographic CRS, NAD 1983. Yours has moved to a projected CRS, as the header shows, and its 220 features are the 105 counties of Kansas, the 114 counties of Missouri, and the independent city of St. Louis.
+
+### Exercise 2
+
+Add a second request to that chunk: the cartographic boundaries of every core-based statistical area in the United States for 2020. Keep only the area whose name includes `Kansas City`, and transform it to the same coordinate reference system as the counties. Save the result as `kc_metro`, and print it instead of `ks_mo_counties`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-2
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the cartographic boundaries of every core-based statistical area in the United States for 2020. Keep only the area whose name includes Kansas City, and transform it to the same coordinate reference system as the counties. Save the result as kc_metro, and print it instead of ks_mo_counties. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ks_mo_counties <- counties(c("KS", "MO"), cb = TRUE, year = 2020) |>
+  st_transform(8528)
+
+kc_metro <- core_based_statistical_areas(cb = TRUE, year = 2020) |>
+  filter(str_detect(NAME, "Kansas City")) |>
+  st_transform(8528)
+
+kc_metro
+```
+
+```{r}
+#| label: counties-around-kansas-city-2-answer
+#| echo: false
+kc_metro
+```
+
+###
+
+Core-based statistical areas are defined as agglomerations of counties that are oriented around a central core or cores, and have a significant degree of population interaction as measured through commuting patterns. Metropolitan areas are those core-based statistical areas that have a population exceeding 50,000.
+
+### Exercise 3
+
+Both requests download a file from the Census Bureau and read it into R on every render. The next three exercises cache them. First, clean up: delete the line that prints `kc_metro`, so that the chunk only creates the two objects. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-3
+#| echo: false
+learnr2::question(
+  "Both requests download a file from the Census Bureau and read it into R on every render. The next three exercises cache them. First, clean up: delete the line that prints kc_metro, so that the chunk only creates the two objects. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ks_mo_counties <- counties(c("KS", "MO"), cb = TRUE, year = 2020) |>
+  st_transform(8528)
+
+kc_metro <- core_based_statistical_areas(cb = TRUE, year = 2020) |>
+  filter(str_detect(NAME, "Kansas City")) |>
+  st_transform(8528)
+```
+
+###
+
+In any workflow using spatial overlay, including all of the methods discussed in this chapter, it is essential that all layers share the same CRS for overlay methods to work. Your two objects share the CRS `8528`, in which coordinates are distances in feet and not degrees of longitude and latitude.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Key to the concept of spatial overlay is the representation of geographic datasets as *layers* in a GIS. Your cache holds two layers of the same part of the country: the counties, as 220 polygons, and the metropolitan area, as one.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+Layers need not be polygons: the locations of customers are points and roads are lines. By using spatial analytic tools, a researcher could answer questions like "How many customers live within a given Census tract?" or "Which roads intersect a given Census tract?".
+
+### Exercise 6
+
+Add a new chunk that maps the two layers together: the counties in white with grey borders, and on top of them the outline of `kc_metro` in red, with no fill. Remove the grid and the axes. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-around-kansas-city-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that maps the two layers together: the counties in white with grey borders, and on top of them the outline of kc_metro in red, with no fill. Remove the grid and the axes. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-around-kansas-city-6-answer
+#| echo: true
+ggplot() +
+  geom_sf(data = ks_mo_counties, fill = "white", color = "grey") +
+  geom_sf(data = kc_metro, fill = NA, color = "red") +
+  theme_void()
+```
+
+###
+
+The red outline follows county borders all the way around, on both sides of the state line. Given that Census spatial datasets are designed to align with one another, spatial overlay can be used to identify geographic features that fall within a given metropolitan area and extract those features.
+
+### Exercise 7
+
+A *spatial subset* keeps the features of one layer according to where they are relative to another layer. In that chunk, make `kc_counties`: the counties in `ks_mo_counties` that intersect `kc_metro`. Replace the map with a count of the counties in `kc_counties` from each state. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-7
+#| echo: false
+learnr2::question(
+  "A spatial subset keeps the features of one layer according to where they are relative to another layer. In that chunk, make kc_counties: the counties in ks_mo_counties that intersect kc_metro. Replace the map with a count of the counties in kc_counties from each state. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-around-kansas-city-7-answer
+#| echo: true
+kc_counties <- ks_mo_counties |>
+  st_filter(kc_metro)
+
+kc_counties |>
+  st_drop_geometry() |>
+  count(STATE_NAME)
+```
+
+###
+
+Spatial subsetting uses the extent of one spatial dataset to extract features from another spatial dataset based on co-location, defined by a *spatial predicate*. Here the predicate is *intersects*, and it finds 32 of the 220 counties.
+
+### Exercise 8
+
+Replace the count with a map of `kc_counties`, drawn as before: white counties with grey borders, under the red outline of `kc_metro`. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-around-kansas-city-8
+#| echo: false
+learnr2::question(
+  "Replace the count with a map of kc_counties, drawn as before: white counties with grey borders, under the red outline of kc_metro. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-around-kansas-city-8-answer
+#| echo: true
+kc_counties <- ks_mo_counties |>
+  st_filter(kc_metro)
+
+ggplot() +
+  geom_sf(data = kc_counties, fill = "white", color = "grey") +
+  geom_sf(data = kc_metro, fill = NA, color = "red") +
+  theme_void()
+```
+
+###
+
+The Census Bureau defines the Kansas City metropolitan area as 14 counties, but the map has 32. Two shapes intersect if they share so much as one point of a border, so the subset also holds the 18 counties that lie outside the red line and touch it.
+
+### Exercise 9
+
+The subset needs a stricter spatial predicate. Add a second subset to that chunk, `kc_within`, which keeps only the counties of `ks_mo_counties` that are within `kc_metro`. Map `kc_within` in place of `kc_counties`. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-around-kansas-city-9
+#| echo: false
+learnr2::question(
+  "The subset needs a stricter spatial predicate. Add a second subset to that chunk, kc_within, which keeps only the counties of ks_mo_counties that are within kc_metro. Map kc_within in place of kc_counties. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-around-kansas-city-9-answer
+#| echo: true
+kc_counties <- ks_mo_counties |>
+  st_filter(kc_metro)
+
+kc_within <- ks_mo_counties |>
+  st_filter(kc_metro, .predicate = st_within)
+
+ggplot() +
+  geom_sf(data = kc_within, fill = "white", color = "grey") +
+  geom_sf(data = kc_metro, fill = NA, color = "red") +
+  theme_void()
+```
+
+###
+
+As long as objects within the core Census hierarchy are obtained for the same year from **tigris**, the `st_within()` spatial predicate will cleanly return geographies that fall within the larger geography when requested. It returns the 14 counties of the metropolitan area: 5 in Kansas and 9 in Missouri.
+
+### Exercise 10
+
+Improve the map so that it shows both answers at once. Map `kc_counties`, and fill each county with one of two colors, according to whether or not it is also in `kc_within`. Keep the red outline, and give the legend plain labels. Add a title, a caption naming the source, and a subtitle which states the main thing you learn from the map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-around-kansas-city-10
+#| echo: false
+learnr2::question(
+  "Improve the map so that it shows both answers at once. Map kc_counties, and fill each county with one of two colors, according to whether or not it is also in kc_within. Keep the red outline, and give the legend plain labels. Add a title, a caption naming the source, and a subtitle which states the main thing you learn from the map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-around-kansas-city-10-answer
+#| echo: true
+#| fig-width: 7
+#| fig-height: 6
+kc_counties <- ks_mo_counties |>
+  st_filter(kc_metro)
+
+kc_within <- ks_mo_counties |>
+  st_filter(kc_metro, .predicate = st_within)
+
+kc_counties |>
+  mutate(
+    relation = if_else(
+      GEOID %in% kc_within$GEOID,
+      "Within the metro area",
+      "Only touches its boundary"
+    )
+  ) |>
+  ggplot() +
+  geom_sf(aes(fill = relation), color = "white") +
+  geom_sf(data = kc_metro, fill = NA, color = "red", linewidth = 0.8) +
+  scale_fill_manual(values = c("grey80", "steelblue")) +
+  theme_void() +
+  labs(
+    title = "Counties that intersect the Kansas City metropolitan area",
+    subtitle = "Of the 32 counties that intersect the metro area (red), only 14 lie within it",
+    fill = NULL,
+    caption = "Source: 2020 cartographic boundary shapefiles, US Census Bureau"
+  )
+```
+
+###
+
+*Spatial joins* extend the aforementioned concepts in spatial overlay by transferring attributes between spatial layers. Spatial joins in R are implemented in **sf**'s `st_join()` function.
+
+### Exercise 11
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Find the counties within the Kansas City metro area
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: counties-around-kansas-city-11
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Find the counties within the Kansas City metro area In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c81d2e (HEAD -> main, origin/main) Find the counties within the Kansas City metro area
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+Counties fit inside metropolitan areas exactly, but many pairs of layers do not fit, such as the Census tracts of 2010 and those of 2020. Areal interpolation refers to the allocation of data from one set of zones to a second overlapping set of zones that may or may not perfectly align spatially.
+
+## Age clusters in Dallas County
+
+Waldo Tobler's first law of geography says: "Everything is related to everything else, but near things are more related than distant things." This topic tests that law on the median age of the Census tracts of Dallas County, Texas, and then finds where the old and the young neighborhoods are.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that uses **tidycensus** to get median age, by Census tract, for Dallas County, Texas, from the 2016-2020 5-year ACS, along with the geometry of each tract. The variable ID is `B01002_001`. Save the result as `dallas_tracts`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-clusters-in-dallas-county-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tidycensus to get median age, by Census tract, for Dallas County, Texas, from the 2016-2020 5-year ACS, along with the geometry of each tract. The variable ID is B01002_001. Save the result as dallas_tracts, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dallas_tracts <- get_acs(
+  geography = "tract",
+  variables = "B01002_001",
+  state = "TX",
+  county = "Dallas",
+  year = 2020,
+  geometry = TRUE
+)
+
+dallas_tracts
+```
+
+```{r}
+#| label: age-clusters-in-dallas-county-1-answer
+#| echo: false
+dallas_raw
+```
+
+###
+
+The spatial capabilities of **tidycensus** also allow for exploratory spatial data analysis (ESDA) within R. ESDA refers to the use of datasets' spatial properties in addition to their attributes to explore patterns and relationships.
+
+### Exercise 2
+
+In that chunk, replace the line that prints `dallas_tracts` with a map of the tracts, filled by median age, with no borders, the viridis palette, and no grid or axes. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: age-clusters-in-dallas-county-2
+#| echo: false
+learnr2::question(
+  "In that chunk, replace the line that prints dallas_tracts with a map of the tracts, filled by median age, with no borders, the viridis palette, and no grid or axes. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dallas_tracts <- get_acs(
+  geography = "tract",
+  variables = "B01002_001",
+  state = "TX",
+  county = "Dallas",
+  year = 2020,
+  geometry = TRUE
+)
+
+ggplot(dallas_tracts) +
+  geom_sf(aes(fill = estimate), color = NA) +
+  scale_fill_viridis_c() +
+  theme_void()
+```
+
+```{r}
+#| label: age-clusters-in-dallas-county-2-answer
+#| echo: false
+ggplot(dallas_raw) +
+  geom_sf(aes(fill = estimate), color = NA) +
+  scale_fill_viridis_c() +
+  theme_void()
+```
+
+###
+
+Two of the 645 tracts are grey, because the ACS has no median age for them. They are tract 9800, at the western edge, and tract 9801, northwest of downtown, which hold the county's two big airports.
+
+### Exercise 3
+
+The methods of this topic cannot use a tract with no estimate. Add two steps to the request: transform the tracts to the projected coordinate reference system with the EPSG code `32138`, which was made for north central Texas, and drop the tracts whose `estimate` is missing. Replace the map with a line that prints `dallas_tracts`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-clusters-in-dallas-county-3
+#| echo: false
+learnr2::question(
+  "The methods of this topic cannot use a tract with no estimate. Add two steps to the request: transform the tracts to the projected coordinate reference system with the EPSG code 32138, which was made for north central Texas, and drop the tracts whose estimate is missing. Replace the map with a line that prints dallas_tracts. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dallas_tracts <- get_acs(
+  geography = "tract",
+  variables = "B01002_001",
+  state = "TX",
+  county = "Dallas",
+  year = 2020,
+  geometry = TRUE
+) |>
+  st_transform(32138) |>
+  drop_na(estimate)
+
+dallas_tracts
+```
+
+```{r}
+#| label: age-clusters-in-dallas-county-3-answer
+#| echo: false
+dallas_tracts
+```
+
+###
+
+There are now 643 tracts, and their coordinates are in meters, which suits any method that measures distance. A buffer is a common GIS operation that represents the area within a given distance of a location.
+
+### Exercise 4
+
+Delete the line that prints `dallas_tracts`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-clusters-in-dallas-county-4
+#| echo: false
+learnr2::question(
+  "Delete the line that prints dallas_tracts, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+dallas_tracts <- get_acs(
+  geography = "tract",
+  variables = "B01002_001",
+  state = "TX",
+  county = "Dallas",
+  year = 2020,
+  geometry = TRUE
+) |>
+  st_transform(32138) |>
+  drop_na(estimate)
+```
+
+###
+
+The cartographic boundary files which **tidycensus** returns are clipped to the coast, but they still cover lakes and rivers, and **tigris** can cut that water out of a map. `erase_water()` works by auto-detecting US counties that surround an input dataset, obtaining an area water shapefile from the Census Bureau for those counties, then computing an *erase* operation to remove those water areas from the input dataset.
+
+### Exercise 5
+
+Add a new chunk that uses **spdep** to find the neighbors of every tract in `dallas_tracts`. Use queen's case contiguity, in which two polygons are neighbors if they share at least one point of their borders. Save the result as `neighbors`, and print a summary of it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-clusters-in-dallas-county-5
+#| echo: false
+learnr2::question(
+  "Add a new chunk that uses spdep to find the neighbors of every tract in dallas_tracts. Use queen's case contiguity, in which two polygons are neighbors if they share at least one point of their borders. Save the result as neighbors, and print a summary of it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-clusters-in-dallas-county-5-answer
+#| echo: true
+neighbors <- poly2nb(dallas_tracts, queen = TRUE)
+
+summary(neighbors)
+```
+
+###
+
+Exploratory spatial data analysis relies on the concept of a *neighborhood*, which is a representation of how a given geographic feature (e.g. a given point, line, or polygon) interrelates with other features nearby. Your tracts have 6.37 neighbors on average, but a tract on the county line has neighbors in the next county which this list leaves out, a problem known as an *edge effect*.
+
+### Exercise 6
+
+In that chunk, turn `neighbors` into row-standardized spatial weights, in which the weights of the neighbors of each tract sum to 1. Save them as `weights`. Use them to compute the spatial lag of median age: for each tract, the average of the median ages of its neighbors. Replace the summary with a scatterplot of the median age of each tract against its spatial lag, with a red line where the two are equal. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: age-clusters-in-dallas-county-6
+#| echo: false
+learnr2::question(
+  "In that chunk, turn neighbors into row-standardized spatial weights, in which the weights of the neighbors of each tract sum to 1. Save them as weights. Use them to compute the spatial lag of median age: for each tract, the average of the median ages of its neighbors. Replace the summary with a scatterplot of the median age of each tract against its spatial lag, with a red line where the two are equal. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-clusters-in-dallas-county-6-answer
+#| echo: true
+neighbors <- poly2nb(dallas_tracts, queen = TRUE)
+weights <- nb2listw(neighbors, style = "W")
+
+dallas_tracts |>
+  mutate(lag_estimate = lag.listw(weights, estimate)) |>
+  ggplot(aes(x = estimate, y = lag_estimate)) +
+  geom_point(alpha = 0.3) +
+  geom_abline(color = "red") +
+  theme_minimal() +
+  labs(
+    x = "Median age",
+    y = "Spatial lag, median age"
+  )
+```
+
+###
+
+The scatterplot suggests a positive correlation between the ACS estimate and its spatial lag, representative of spatial autocorrelation in the data. The correlation is 0.49: a tract of older residents tends to have neighbors with older residents.
+
+### Exercise 7
+
+Replace the scatterplot with a test of global spatial autocorrelation: Moran's *I* for the median age of the tracts, computed with `weights`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-clusters-in-dallas-county-7
+#| echo: false
+learnr2::question(
+  "Replace the scatterplot with a test of global spatial autocorrelation: Moran's I for the median age of the tracts, computed with weights. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-clusters-in-dallas-county-7-answer
+#| echo: true
+neighbors <- poly2nb(dallas_tracts, queen = TRUE)
+weights <- nb2listw(neighbors, style = "W")
+
+moran.test(dallas_tracts$estimate, weights)
+```
+
+###
+
+The most common method used for spatial autocorrelation evaluation is Moran's $I$, which can be interpreted similar to a correlation coefficient but for the relationship between observations and their neighbors. As the statistic is positive, it suggests that our data are *spatially clustered*; a negative statistic would suggest spatial uniformity.
+
+### Exercise 8
+
+Moran's *I* says that median age clusters, but not where. The local Gi\* statistic gives every tract a z-score, which compares the tract and its neighbors with the county as a whole. In that chunk, replace `weights` with `localg_weights`: row-standardized weights in which each tract also counts as its own neighbor. Replace the test with a map of the tracts filled by their Gi\* z-scores, using a palette that runs from blue for low values to red for high values. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: age-clusters-in-dallas-county-8
+#| echo: false
+learnr2::question(
+  "Moran's I says that median age clusters, but not where. The local Gi* statistic gives every tract a z-score, which compares the tract and its neighbors with the county as a whole. In that chunk, replace weights with localg_weights: row-standardized weights in which each tract also counts as its own neighbor. Replace the test with a map of the tracts filled by their Gi* z-scores, using a palette that runs from blue for low values to red for high values. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-clusters-in-dallas-county-8-answer
+#| echo: true
+neighbors <- poly2nb(dallas_tracts, queen = TRUE)
+localg_weights <- nb2listw(include.self(neighbors))
+
+dallas_tracts |>
+  mutate(localG = as.numeric(localG(estimate, localg_weights))) |>
+  ggplot() +
+  geom_sf(aes(fill = localG), color = NA) +
+  scale_fill_distiller(palette = "RdYlBu") +
+  theme_void() +
+  labs(fill = "Local Gi* statistic")
+```
+
+###
+
+Local measures of spatial autocorrelation disaggregate global results to identify "hot spots" of similar values within a given spatial dataset. The z-scores run from -3.8 to 7.5, and the deepest red is north of downtown Dallas.
+
+### Exercise 9
+
+Improve the map. A z-score beyond 2.576 in either direction is significant at the 1% level. Sort the tracts into three groups: a high cluster at 2.576 or above, a low cluster at -2.576 or below, and the rest, which are not significant. Fill the three groups with red, blue, and grey, and give the tracts thin, pale borders. Add a title, a caption which names the source and the method, and a subtitle which states the main thing you learn from the map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: age-clusters-in-dallas-county-9
+#| echo: false
+learnr2::question(
+  "Improve the map. A z-score beyond 2.576 in either direction is significant at the 1% level. Sort the tracts into three groups: a high cluster at 2.576 or above, a low cluster at -2.576 or below, and the rest, which are not significant. Fill the three groups with red, blue, and grey, and give the tracts thin, pale borders. Add a title, a caption which names the source and the method, and a subtitle which states the main thing you learn from the map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-clusters-in-dallas-county-9-answer
+#| echo: true
+#| fig-width: 7
+#| fig-height: 6
+neighbors <- poly2nb(dallas_tracts, queen = TRUE)
+localg_weights <- nb2listw(include.self(neighbors))
+
+dallas_tracts |>
+  mutate(
+    localG = as.numeric(localG(estimate, localg_weights)),
+    hotspot = case_when(
+      localG >= 2.576 ~ "High cluster",
+      localG <= -2.576 ~ "Low cluster",
+      TRUE ~ "Not significant"
+    )
+  ) |>
+  ggplot() +
+  geom_sf(aes(fill = hotspot), color = "grey90", linewidth = 0.1) +
+  scale_fill_manual(values = c("red", "blue", "grey")) +
+  theme_void() +
+  labs(
+    title = "Clusters of median age in Dallas County, Texas",
+    subtitle = "Tracts with older residents cluster north of downtown Dallas,\nand tracts with younger residents to its west and southeast",
+    fill = NULL,
+    caption = "Source: 2016-2020 ACS, US Census Bureau. Local Gi* statistic with\nqueen's case neighbors, significant at the 1% level."
+  )
+```
+
+###
+
+The red areas on the resulting map are representative of "high" clustering of median age, where neighborhoods with older populations are surrounded by other older-age neighborhoods. Of the 36 red tracts, 25 form a single block north of downtown Dallas, and there are 15 blue tracts.
+
+## Summary
+
+This tutorial covered [Chapter 7: Spatial analysis with US Census data](https://walker-data.com/census-r/spatial-analysis-with-us-census-data.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to use spatial overlay and spatial predicates in **sf** to find the Census shapes that lie within a larger one, and use spatial neighborhoods, spatial weights, and measures of spatial autocorrelation in **spdep** to find where a Census variable clusters.
+
+For more on spatial subsets, spatial joins, and the other tools of **sf**, read the chapter [Spatial data operations](https://r.geocompx.org/spatial-operations) in *Geocomputation with R*. For more on neighbors, weights, and spatial autocorrelation, read the chapter [Measures of Spatial Autocorrelation](https://r-spatial.org/book/15-Measures.html) in *Spatial Data Science*, whose second author, Roger Bivand, wrote **spdep**.
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two maps: the counties around the Kansas City metropolitan area, and the clusters of median age in Dallas County. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two maps: the counties around the Kansas City metropolitan area, and the clusters of median age in Dallas County. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/spatial-analysis/blob/main/analysis.qmd
+```
+
+###
+
+The chapter's other local method is the local form of Moran's $I$, known as LISA, which **spdep** also computes. One of the major benefits of using LISA for exploratory analysis is its ability to identify both *spatial clusters*, where observations are surrounded by similar values, and *spatial outliers*, where observations are surrounded by dissimilar values.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/spatial-analysis/
+```
+
+###
+
+The chapter also measures how far each Census tract in Iowa is from a trauma hospital, first in a straight line and then in minutes of driving, which takes the **[mapboxapi](https://walker-data.com/mapboxapi/)** package and an account with Mapbox. While network-based accessibility may be a more accurate representation of people's lived experiences, it is more computationally complex and requires additional tools.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "spatial-analysis")
+```

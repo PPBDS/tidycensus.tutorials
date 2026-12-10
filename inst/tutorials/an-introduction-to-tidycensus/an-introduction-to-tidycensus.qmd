@@ -1,0 +1,892 @@
+---
+title: "An Introduction to Tidycensus"
+subtitle: "ACS requests, the 5-year and 1-year samples, variable IDs, and the tidy and wide tables that come back."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 2
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+
+# born_in_mexico <- get_acs(geography = "state", variables = "B05006_150",
+#                           year = 2020)
+# write_rds(born_in_mexico, "data/born_in_mexico.rds")
+born_in_mexico <- read_rds("data/born_in_mexico.rds")
+
+# born_in_mexico_1yr <- get_acs(geography = "state", variables = "B05006_150",
+#                               survey = "acs1", year = 2019)
+# write_rds(born_in_mexico_1yr, "data/born_in_mexico_1yr.rds")
+born_in_mexico_1yr <- read_rds("data/born_in_mexico_1yr.rds")
+
+# v16 <- load_variables(2016, "acs5")
+# write_rds(v16, "data/v16.rds", compress = "xz")
+v16 <- read_rds("data/v16.rds")
+
+# ga_tidy <- get_acs(geography = "county", state = "Georgia",
+#                    variables = c(medinc = "B19013_001", medage = "B01002_001"),
+#                    year = 2020)
+# write_rds(ga_tidy, "data/ga_tidy.rds")
+ga_tidy <- read_rds("data/ga_tidy.rds")
+
+# ga <- get_acs(geography = "county", state = "Georgia",
+#               variables = c(medinc = "B19013_001", medage = "B01002_001"),
+#               output = "wide", year = 2020)
+# write_rds(ga, "data/ga.rds")
+ga <- read_rds("data/ga.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 2: An introduction to tidycensus](https://walker-data.com/census-r/an-introduction-to-tidycensus.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to request American Community Survey data with **tidycensus**, tell the 5-year ACS from the 1-year ACS, find the ID of the variable you want, and read the tidy and wide tables that come back.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `an-introduction-to-tidycensus`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"An Introduction to Tidycensus"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named an-introduction-to-tidycensus. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"An Introduction to Tidycensus\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The US Census Bureau counts every resident of the country once a decade and surveys millions of households in the years between. This tutorial is about getting those numbers into R.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[tidycensus](https://walker-data.com/tidycensus/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and tidycensus, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+```
+
+###
+
+The package has two distinct goals. First, **tidycensus** aims to make Census data available to R users in a **tidyverse**-friendly format, helping kick-start the process of generating insights from US Census data.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page. After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Declaring `install = TRUE` when calling `census_api_key()` will install the key for use in future R sessions, which may be convenient for many users. It is saved in a file named `.Renviron` on this machine only, so a new Codespace needs the key installed again.
+
+## Mexican-born residents by state
+
+The American Community Survey, or ACS, asks a sample of households every year where each person was born. This topic follows one of its variables, the number of residents born in Mexico, across the states.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get the number of residents born in Mexico, by state, from the 2016-2020 5-year ACS. The variable ID is `B05006_150`. Save the result as `born_in_mexico`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get the number of residents born in Mexico, by state, from the 2016-2020 5-year ACS. The variable ID is B05006_150. Save the result as born_in_mexico, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+born_in_mexico <- get_acs(
+  geography = "state",
+  variables = "B05006_150",
+  year = 2020
+)
+
+born_in_mexico
+```
+
+```{r}
+#| label: mexican-born-residents-by-state-1-answer
+#| echo: false
+born_in_mexico
+```
+
+###
+
+`get_decennial()`, the function for the once-a-decade count, returns each number in a column named `value`. For ACS data, two columns replace the `value` column: `estimate`, which represents the ACS estimate, and `moe`, representing the margin of error around that estimate.
+
+### Exercise 2
+
+Add a second request to that chunk: the same variable from the 2019 1-year ACS, saved as `born_in_mexico_1yr`. Print it instead of `born_in_mexico`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-2
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the same variable from the 2019 1-year ACS, saved as born_in_mexico_1yr. Print it instead of born_in_mexico. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+born_in_mexico <- get_acs(
+  geography = "state",
+  variables = "B05006_150",
+  year = 2020
+)
+
+born_in_mexico_1yr <- get_acs(
+  geography = "state",
+  variables = "B05006_150",
+  survey = "acs1",
+  year = 2019
+)
+
+born_in_mexico_1yr
+```
+
+```{r}
+#| label: mexican-born-residents-by-state-2-answer
+#| echo: false
+born_in_mexico_1yr
+```
+
+###
+
+Alabama, Alaska, and Arkansas return `NA`, R's notation for missing data. If you encounter this in your data's `estimate` column, it will generally mean that the estimate is too small for a given geography to be deemed reliable by the Census Bureau.
+
+### Exercise 3
+
+Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-3
+#| echo: false
+learnr2::question(
+  "Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+born_in_mexico <- get_acs(
+  geography = "state",
+  variables = "B05006_150",
+  year = 2020
+)
+
+born_in_mexico_1yr <- get_acs(
+  geography = "state",
+  variables = "B05006_150",
+  survey = "acs1",
+  year = 2019
+)
+```
+
+###
+
+The 5-year ACS pools five years of surveys, so `year = 2020` means 2016 through 2020. `survey` defaults to the 5-year ACS; however this can be changed to the 1-year ACS by using the argument `survey = "acs1"`.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Later renders read both tables from `analysis_cache` and never contact the Census Bureau. Country of birth is an ACS question: the decennial Census asks far fewer questions than the ACS does.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+Different years and different surveys are available by adjusting the `year` and `survey` parameters. Your two requests differ in those two arguments and nothing else.
+
+### Exercise 6
+
+Add a new chunk that counts how many rows of `born_in_mexico_1yr` have a missing `estimate`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that counts how many rows of born_in_mexico_1yr have a missing estimate. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mexican-born-residents-by-state-6-answer
+#| echo: true
+born_in_mexico_1yr |>
+  count(missing = is.na(estimate))
+```
+
+###
+
+Of the 52 rows, 23 are missing. In this case, only the states with the largest Mexican-born populations have data available for that variable in the 1-year ACS, meaning that the 5-year ACS should be used to make full state-wise comparisons if desired.
+
+### Exercise 7
+
+Replace the code in that chunk so that it joins the two tables and shows, for each state that has a 1-year estimate, both estimates and both margins of error, with the largest 5-year estimate first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it joins the two tables and shows, for each state that has a 1-year estimate, both estimates and both margins of error, with the largest 5-year estimate first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mexican-born-residents-by-state-7-answer
+#| echo: true
+born_in_mexico |>
+  inner_join(
+    born_in_mexico_1yr,
+    by = c("GEOID", "NAME", "variable"),
+    suffix = c("_5yr", "_1yr")
+  ) |>
+  drop_na(estimate_1yr) |>
+  select(NAME, estimate_5yr, moe_5yr, estimate_1yr, moe_1yr) |>
+  arrange(desc(estimate_5yr))
+```
+
+###
+
+For states with larger Mexican-born populations like Arizona, California, and Colorado, the 1-year ACS data will represent the most up-to-date estimates, albeit characterized by larger margins of error relative to their estimates. California's margin of error is 25,353 in the 5-year ACS and 40,506 in the 1-year ACS.
+
+### Exercise 8
+
+Replace the code in that chunk so that it plots the ten states with the most residents born in Mexico, using the 5-year estimates: one bar per state, with the largest at the top. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: mexican-born-residents-by-state-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it plots the ten states with the most residents born in Mexico, using the 5-year estimates: one bar per state, with the largest at the top. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mexican-born-residents-by-state-8-answer
+#| echo: true
+born_in_mexico |>
+  slice_max(estimate, n = 10) |>
+  ggplot(aes(x = estimate, y = reorder(NAME, estimate))) +
+  geom_col()
+```
+
+###
+
+California's bar, at 3,962,910, is longer than the bars of the eight states below Texas put together. The axis labels are in scientific notation, which no reader wants.
+
+### Exercise 9
+
+Improve the plot. Show the axis numbers with commas, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: mexican-born-residents-by-state-9
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show the axis numbers with commas, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mexican-born-residents-by-state-9-answer
+#| echo: true
+born_in_mexico |>
+  slice_max(estimate, n = 10) |>
+  ggplot(aes(x = estimate, y = reorder(NAME, estimate))) +
+  geom_col(fill = "darkgreen") +
+  scale_x_continuous(labels = scales::label_comma()) +
+  labs(
+    title = "The ten states with the most residents born in Mexico",
+    subtitle = "California and Texas are home to 59% of the country's 10.9 million",
+    x = "Residents born in Mexico",
+    y = NULL,
+    caption = "Source: 2016-2020 5-year ACS, US Census Bureau"
+  )
+```
+
+###
+
+The 51 states with an estimate sum to 10,924,662, and California and Texas hold 59% of that. Puerto Rico is the one row with no 5-year estimate.
+
+### Exercise 10
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Plot Mexican-born residents by state
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: mexican-born-residents-by-state-10
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Plot Mexican-born residents by state In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c81d2e (HEAD -> main, origin/main) Plot Mexican-born residents by state
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+The `geography` parameter in `get_acs()` and `get_decennial()` allows users to request data aggregated to common Census enumeration units. You asked for states, and the next topic asks for counties by changing that one word.
+
+## Age and income in Georgia
+
+The last topic handed you the variable ID. This one finds the ID for median age, and then uses it, with median household income, to compare Georgia's 159 counties.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that loads the variables of the 2012-2016 5-year ACS, saves them as `v16`, and prints `v16`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that loads the variables of the 2012-2016 5-year ACS, saves them as v16, and prints v16. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+v16 <- load_variables(2016, "acs5")
+
+v16
+```
+
+```{r}
+#| label: age-and-income-in-georgia-1-answer
+#| echo: false
+v16
+```
+
+###
+
+The returned data frame always has three columns: `name`, which refers to the Census variable ID; `label`, which is a descriptive data label for the variable; and `concept`, which refers to the topic of the data and often corresponds to a table of Census data. This one has 22,816 rows, one for every variable in the 2012-2016 5-year ACS.
+
+### Exercise 2
+
+In that chunk, print only the rows of `v16` whose `concept` is `MEDIAN AGE BY SEX`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-2
+#| echo: false
+learnr2::question(
+  "In that chunk, print only the rows of v16 whose concept is MEDIAN AGE BY SEX. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+v16 <- load_variables(2016, "acs5")
+
+v16 |>
+  filter(concept == "MEDIAN AGE BY SEX")
+```
+
+```{r}
+#| label: age-and-income-in-georgia-2-answer
+#| echo: false
+v16 |>
+  filter(concept == "MEDIAN AGE BY SEX")
+```
+
+###
+
+`B01002_001` is the median age of everyone, and the other two are the medians for males and for females. By browsing the table in this way, users can identify the appropriate variable IDs (found in the `name` column) that can be passed to the `variables` parameter in `get_acs()` or `get_decennial()`.
+
+### Exercise 3
+
+Replace the code in that chunk so that it gets median household income, `B19013_001`, and median age, `B01002_001`, for every county in Georgia from the 2016-2020 5-year ACS. In the request itself, name the two variables `medinc` and `medage`. Save the result as `ga`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-3
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it gets median household income, B19013_001, and median age, B01002_001, for every county in Georgia from the 2016-2020 5-year ACS. In the request itself, name the two variables medinc and medage. Save the result as ga, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ga <- get_acs(
+  geography = "county",
+  state = "Georgia",
+  variables = c(medinc = "B19013_001",
+                medage = "B01002_001"),
+  year = 2020
+)
+
+ga
+```
+
+```{r}
+#| label: age-and-income-in-georgia-3-answer
+#| echo: false
+ga_tidy
+```
+
+###
+
+By passing a *named* vector to the `variables` parameter in `get_acs()` or `get_decennial()`, the functions will return the desired names rather than the Census variable IDs. Each county has two rows, one per variable, so Georgia's 159 counties give 318 rows.
+
+### Exercise 4
+
+Change the request so that it returns the data in wide form, with one row per county. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-4
+#| echo: false
+learnr2::question(
+  "Change the request so that it returns the data in wide form, with one row per county. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ga <- get_acs(
+  geography = "county",
+  state = "Georgia",
+  variables = c(medinc = "B19013_001",
+                medage = "B01002_001"),
+  output = "wide",
+  year = 2020
+)
+
+ga
+```
+
+```{r}
+#| label: age-and-income-in-georgia-4-answer
+#| echo: false
+ga
+```
+
+###
+
+Median household income for each county is represented by `medincE`, for the estimate, and `medincM`, for the margin of error. With one row per county and one column per variable, this table is ready for a scatter plot.
+
+### Exercise 5
+
+Delete the line that prints `ga`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-5
+#| echo: false
+learnr2::question(
+  "Delete the line that prints ga, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+ga <- get_acs(
+  geography = "county",
+  state = "Georgia",
+  variables = c(medinc = "B19013_001",
+                medage = "B01002_001"),
+  output = "wide",
+  year = 2020
+)
+```
+
+###
+
+The `GEOID` column returned by default in **tidycensus** can be used to uniquely identify geographic units in a given dataset. Every one of these starts with 13, the code for Georgia, followed by three digits for the county.
+
+### Exercise 6
+
+Add a new chunk that shows the five Georgia counties with the lowest median age, with each county's name, median age, and median household income. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-income-in-georgia-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows the five Georgia counties with the lowest median age, with each county's name, median age, and median household income. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-income-in-georgia-6-answer
+#| echo: true
+ga |>
+  slice_min(medageE, n = 5) |>
+  select(NAME, medageE, medincE)
+```
+
+###
+
+The median resident of Chattahoochee County is 24. Chattahoochee and Liberty counties hold Army posts, and Clarke and Bulloch counties hold large universities.
+
+### Exercise 7
+
+Replace the code in that chunk so that it makes a scatter plot of Georgia's counties, with median age on the x-axis and median household income on the y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: age-and-income-in-georgia-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it makes a scatter plot of Georgia's counties, with median age on the x-axis and median household income on the y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-income-in-georgia-7-answer
+#| echo: true
+ga |>
+  ggplot(aes(x = medageE, y = medincE)) +
+  geom_point()
+```
+
+###
+
+The point at the far left is Chattahoochee County. The point at the top is Forsyth County, north of Atlanta, at \$112,834.
+
+### Exercise 8
+
+Improve the plot. Show the incomes as dollars, make the points partly transparent, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: age-and-income-in-georgia-8
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show the incomes as dollars, make the points partly transparent, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-income-in-georgia-8-answer
+#| echo: true
+ga |>
+  ggplot(aes(x = medageE, y = medincE)) +
+  geom_point(alpha = 0.5, color = "navy") +
+  scale_y_continuous(labels = scales::label_dollar()) +
+  labs(
+    title = "Median age and median household income in Georgia's counties",
+    subtitle = "Almost every county above $70,000 has a median age between 35 and 45",
+    x = "Median age",
+    y = "Median household income",
+    caption = "Source: 2016-2020 5-year ACS, US Census Bureau"
+  )
+```
+
+###
+
+Age and income are barely related across Georgia's counties: the correlation is -0.12. Most of the high-income counties are Atlanta suburbs, where the typical resident is of working age.
+
+## Summary
+
+This tutorial covered [Chapter 2: An introduction to tidycensus](https://walker-data.com/census-r/an-introduction-to-tidycensus.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to request American Community Survey data with **tidycensus**, tell the 5-year ACS from the 1-year ACS, find the ID of the variable you want, and read the tidy and wide tables that come back.
+
+For more on each function, read the [Basic usage of tidycensus](https://walker-data.com/tidycensus/articles/basic-usage.html) article on the package's website. For the Census Bureau's own account of the 5-year and 1-year samples, read [When to Use 1-year or 5-year Estimates](https://www.census.gov/programs-surveys/acs/guidance/estimates.html).
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots and the table of young counties. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots and the table of young counties. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/an-introduction-to-tidycensus/blob/main/analysis.qmd
+```
+
+###
+
+Whenever possible, **tidycensus** carries through the error message from the Census API or translates common errors for the user. So when a request fails, read the message: a mistyped variable ID comes back as "unknown variable".
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/an-introduction-to-tidycensus/
+```
+
+###
+
+**tidycensus** does not reach every dataset the Census Bureau publishes. However, the Population Estimates and ACS Migration Flows APIs are accessible with the `get_estimates()` and `get_flows()` functions, respectively.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "an-introduction-to-tidycensus")
+```

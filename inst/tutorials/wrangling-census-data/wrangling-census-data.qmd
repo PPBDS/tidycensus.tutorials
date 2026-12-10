@@ -1,0 +1,983 @@
+---
+title: "Wrangling Census Data with Tidyverse Tools"
+subtitle: "Summary variables, group-wise comparisons, and margins of error, in Arizona's counties and Salt Lake County's tracts."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 3
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+
+# race_vars <- c(White = "B03002_003", Black = "B03002_004",
+#                Native = "B03002_005", Asian = "B03002_006",
+#                HIPI = "B03002_007", Hispanic = "B03002_012")
+# az_race_counts <- get_acs(geography = "county", state = "AZ",
+#                           variables = race_vars, year = 2020)
+# write_rds(az_race_counts, "data/az_race_counts.rds")
+az_race_counts <- read_rds("data/az_race_counts.rds")
+
+# az_race <- get_acs(geography = "county", state = "AZ", variables = race_vars,
+#                    summary_var = "B03002_001", year = 2020)
+# write_rds(az_race, "data/az_race.rds")
+az_race <- read_rds("data/az_race.rds")
+
+# vars <- paste0("B01001_0", c(20:25, 44:49))
+# salt_lake <- get_acs(geography = "tract", variables = vars, state = "Utah",
+#                      county = "Salt Lake", year = 2020)
+# write_rds(salt_lake, "data/salt_lake.rds", compress = "xz")
+salt_lake <- read_rds("data/salt_lake.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 3: Wrangling Census data with tidyverse tools](https://walker-data.com/census-r/wrangling-census-data-with-tidyverse-tools.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to normalize Census counts with a summary variable, compare groups with **tidyverse** tools, and read, aggregate, and respect the margins of error in the American Community Survey.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `wrangling-census-data`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Wrangling Census Data with Tidyverse Tools"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named wrangling-census-data. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Wrangling Census Data with Tidyverse Tools\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The "tidy" or long-form data returned by default in **tidycensus** is designed to work well with tidyverse analytic workflows. This tutorial takes two Census tables and works each one until it gives up something you could not see when it arrived.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[tidycensus](https://walker-data.com/tidycensus/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and tidycensus, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+```
+
+###
+
+[The tidyverse](https://www.tidyverse.org/) is a collection of R packages that are designed to work together in common data wrangling, analysis, and visualization projects. The core data structure used in the tidyverse is the *tibble*, which is an R data frame with some small enhancements to improve the user experience.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page. After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Declaring `install = TRUE` when calling `census_api_key()` will install the key for use in future R sessions, which may be convenient for many users. It is saved in a file named `.Renviron` on this machine only, so a new Codespace needs the key installed again.
+
+## Race and ethnicity in Arizona
+
+Arizona's 15 counties run from Maricopa, with millions of residents, to Greenlee, with fewer than 10,000. This topic asks which racial or ethnic group is the largest in each of them.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get, for every county in Arizona, from the 2016-2020 5-year ACS, the population of six racial and ethnic groups. In the request itself, name the variables: `White` is `B03002_003`, `Black` is `B03002_004`, `Native` is `B03002_005`, `Asian` is `B03002_006`, `HIPI` is `B03002_007`, and `Hispanic` is `B03002_012`. Save the result as `az_race`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get, for every county in Arizona, from the 2016-2020 5-year ACS, the population of six racial and ethnic groups. In the request itself, name the variables: White is B03002_003, Black is B03002_004, Native is B03002_005, Asian is B03002_006, HIPI is B03002_007, and Hispanic is B03002_012. Save the result as az_race, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+race_vars <- c(
+  White = "B03002_003",
+  Black = "B03002_004",
+  Native = "B03002_005",
+  Asian = "B03002_006",
+  HIPI = "B03002_007",
+  Hispanic = "B03002_012"
+)
+
+az_race <- get_acs(
+  geography = "county",
+  state = "AZ",
+  variables = race_vars,
+  year = 2020
+)
+
+az_race
+```
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-1-answer
+#| echo: false
+az_race_counts
+```
+
+###
+
+Census data queries using **tidycensus**, combined with core tidyverse functions, are excellent ways to explore downloaded Census data. This one has 90 rows, six groups for each of 15 counties, and every `estimate` is a count of people, such as the 51,979 Native American residents of Apache County.
+
+### Exercise 2
+
+A count means little without the total it is part of. Change the request so that it also asks for total population, `B03002_001`, as a summary variable. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-2
+#| echo: false
+learnr2::question(
+  "A count means little without the total it is part of. Change the request so that it also asks for total population, B03002_001, as a summary variable. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+race_vars <- c(
+  White = "B03002_003",
+  Black = "B03002_004",
+  Native = "B03002_005",
+  Asian = "B03002_006",
+  HIPI = "B03002_007",
+  Hispanic = "B03002_012"
+)
+
+az_race <- get_acs(
+  geography = "county",
+  state = "AZ",
+  variables = race_vars,
+  summary_var = "B03002_001",
+  year = 2020
+)
+
+az_race
+```
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-2-answer
+#| echo: false
+az_race
+```
+
+###
+
+Appropriate denominators for ACS tables are frequently found in the tables themselves as variables. Here the denominator is `B03002_001`, and each of Apache County's six rows now carries it in `summary_est`: 71,714 residents.
+
+### Exercise 3
+
+That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints, so that the chunk only creates `az_race`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-3
+#| echo: false
+learnr2::question(
+  "That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints, so that the chunk only creates az_race. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+race_vars <- c(
+  White = "B03002_003",
+  Black = "B03002_004",
+  Native = "B03002_005",
+  Asian = "B03002_006",
+  HIPI = "B03002_007",
+  Hispanic = "B03002_012"
+)
+
+az_race <- get_acs(
+  geography = "county",
+  state = "AZ",
+  variables = race_vars,
+  summary_var = "B03002_001",
+  year = 2020
+)
+```
+
+###
+
+Your chunk asks for the counts and their denominator in a single request. In **tidycensus**, this can be accomplished by supplying a variable ID to the `summary_var` parameter in both the `get_acs()` and `get_decennial()` functions.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the saved `az_race`.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the saved az_race. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Later renders read `az_race` from `analysis_cache` and never contact the Census Bureau. That matters more as requests multiply: the chapter makes ten in a row, one for each 1-year ACS from 2010 through 2019, to build a time series.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+Iteration helps us avoid repetitive coding as it allows us to carry out the same process over a sequence of values. The tidyverse approach to iteration is found in the **purrr** package.
+
+### Exercise 6
+
+Add a new chunk that shows the rows of `az_race` with the largest estimates first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows the rows of az_race with the largest estimates first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-6-answer
+#| echo: true
+az_race |>
+  arrange(desc(estimate))
+```
+
+###
+
+Six of the ten largest estimates belong to Maricopa and Pima counties, simply because so many people live there: 4,412,779 in Maricopa alone. In turn, comparing Maricopa's estimates with those of smaller counties in the state would often be inappropriate.
+
+### Exercise 7
+
+Replace the code in that chunk so that it computes each group's percentage of its county's population, in a new column named `percent`, and keeps only `NAME`, `variable`, and `percent`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it computes each group's percentage of its county's population, in a new column named percent, and keeps only NAME, variable, and percent. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-7-answer
+#| echo: true
+az_race |>
+  mutate(percent = 100 * (estimate / summary_est)) |>
+  select(NAME, variable, percent)
+```
+
+###
+
+Counts were hard to compare between a county of 71,714 residents and one of 4,412,779. A solution to this issue might involve **normalizing** the estimated count data by dividing it by the overall population from which the sub-group is derived.
+
+### Exercise 8
+
+Replace the code in that chunk so that, after computing the percentages, it shows the median percentage of each of the six groups across Arizona's counties, in a column named `median_pct`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that, after computing the percentages, it shows the median percentage of each of the six groups across Arizona's counties, in a column named median_pct. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-8-answer
+#| echo: true
+az_race |>
+  mutate(percent = 100 * (estimate / summary_est)) |>
+  select(NAME, variable, percent) |>
+  group_by(variable) |>
+  summarize(median_pct = median(percent))
+```
+
+###
+
+The result of this operation tells us the median county percentage of each racial and ethnic group for the state of Arizona. It is 3.6 for Native American residents, which hides a great deal: they are 72.5 percent of Apache County.
+
+### Exercise 9
+
+Given the hierarchical nature of US Census Bureau data, "groups" across which analysts can make comparisons are found in just about every analytic tasks. The last exercise grouped by racial or ethnic group. This one groups by county.
+
+Replace the code in that chunk so that, after computing the percentages, it keeps only the largest group in each county. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-9
+#| echo: false
+learnr2::question(
+  "Given the hierarchical nature of US Census Bureau data, \"groups\" across which analysts can make comparisons are found in just about every analytic tasks. The last exercise grouped by racial or ethnic group. This one groups by county. Replace the code in that chunk so that, after computing the percentages, it keeps only the largest group in each county. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-9-answer
+#| echo: true
+az_race |>
+  mutate(percent = 100 * (estimate / summary_est)) |>
+  select(NAME, variable, percent) |>
+  group_by(NAME) |>
+  filter(percent == max(percent))
+```
+
+###
+
+The result of the grouped filter allows us to review the most common racial or ethnic group in each Arizona County along with how their percentages vary. For example, in two Arizona counties (Greenlee and Navajo), none of the racial or ethnic groups form a majority of the population.
+
+### Exercise 10
+
+Replace the code in that chunk so that it plots that result: one horizontal bar per county, as long as the percentage of its largest group and colored by which group that is, with the longest bar at the top. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-10
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it plots that result: one horizontal bar per county, as long as the percentage of its largest group and colored by which group that is, with the longest bar at the top. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-10-answer
+#| echo: true
+az_race |>
+  mutate(percent = 100 * (estimate / summary_est)) |>
+  select(NAME, variable, percent) |>
+  group_by(NAME) |>
+  filter(percent == max(percent)) |>
+  ggplot(aes(x = percent, y = reorder(NAME, percent), fill = variable)) +
+  geom_col()
+```
+
+###
+
+Three different groups lead somewhere: Hispanic residents are 83.3 percent of Santa Cruz County, on the Mexican border, and Native American residents are 72.5 percent of Apache County, much of which is Navajo Nation land. Nothing on the plot marks where a majority begins.
+
+### Exercise 11
+
+Improve the plot. Drop "County, Arizona" from each name, add a dashed line at 50 percent, show the axis as percentages, and add a title, axis labels, a legend title, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-11
+#| echo: false
+learnr2::question(
+  "Improve the plot. Drop \"County, Arizona\" from each name, add a dashed line at 50 percent, show the axis as percentages, and add a title, axis labels, a legend title, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-11-answer
+#| echo: true
+az_race |>
+  mutate(percent = 100 * (estimate / summary_est)) |>
+  select(NAME, variable, percent) |>
+  group_by(NAME) |>
+  filter(percent == max(percent)) |>
+  mutate(NAME = str_remove(NAME, " County, Arizona")) |>
+  ggplot(aes(x = percent, y = reorder(NAME, percent), fill = variable)) +
+  geom_col() +
+  geom_vline(xintercept = 50, linetype = "dashed") +
+  scale_x_continuous(labels = scales::label_percent(scale = 1)) +
+  scale_fill_brewer(palette = "Dark2") +
+  labs(
+    title = "The largest racial or ethnic group in each Arizona county",
+    subtitle = "White residents lead in 10 of 15 counties, and in Greenlee and Navajo\nno group is a majority",
+    x = "Share of the county's population",
+    y = NULL,
+    fill = "Largest group",
+    caption = "Source: 2016-2020 5-year ACS, US Census Bureau"
+  )
+```
+
+###
+
+The two bars that stop short of the line are Greenlee, where Hispanic residents are 47.3 percent, and Navajo, where Native American residents are 42.7 percent. None of this was visible in the counts, where Maricopa County filled the top of every list.
+
+### Exercise 12
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Plot the largest group in each Arizona county
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: race-and-ethnicity-in-arizona-12
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Plot the largest group in each Arizona county In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+7be02c1 (HEAD -> main, origin/main) Plot the largest group in each Arizona county
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+tidyverse developers recommend that the pipe operator be read as "then". Since R version 4.1, the base installation of R also includes a pipe operator, `|>`.
+
+## Margins of error in Salt Lake County
+
+A topic of critical importance when working with data from the American Community Survey is the *margin of error*. This topic looks for it where it is largest, in small groups of people in small places, and then shrinks it.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that gets the population age 65 and up, by age group and sex, for every Census tract in Salt Lake County, Utah, from the 2016-2020 5-year ACS. The variables are `B01001_020` through `B01001_025` for males and `B01001_044` through `B01001_049` for females. Save the result as `salt_lake`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that gets the population age 65 and up, by age group and sex, for every Census tract in Salt Lake County, Utah, from the 2016-2020 5-year ACS. The variables are B01001_020 through B01001_025 for males and B01001_044 through B01001_049 for females. Save the result as salt_lake, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+vars <- paste0("B01001_0", c(20:25, 44:49))
+
+salt_lake <- get_acs(
+  geography = "tract",
+  variables = vars,
+  state = "Utah",
+  county = "Salt Lake",
+  year = 2020
+)
+
+salt_lake
+```
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-1-answer
+#| echo: false
+salt_lake
+```
+
+###
+
+As opposed to the decennial US Census, which is based on a complete enumeration of the US population, the ACS is based on a sample with estimates characterized by margins of error. Salt Lake County's 251 tracts and 12 variables give 3,012 estimates, each with its own `moe`.
+
+### Exercise 2
+
+Delete the line that prints `salt_lake`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-2
+#| echo: false
+learnr2::question(
+  "Delete the line that prints salt_lake, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+vars <- paste0("B01001_0", c(20:25, 44:49))
+
+salt_lake <- get_acs(
+  geography = "tract",
+  variables = vars,
+  state = "Utah",
+  county = "Salt Lake",
+  year = 2020
+)
+```
+
+###
+
+By default, MOEs are returned at a 90 percent confidence level. This can be translated roughly as "we are 90 percent sure that the true value falls within a range defined by the estimate plus or minus the margin of error."
+
+### Exercise 3
+
+Add a new chunk that shows only the rows of `salt_lake` for the tract whose `GEOID` is `49035100100`, without the `NAME` column. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-3
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows only the rows of salt_lake for the tract whose GEOID is 49035100100, without the NAME column. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-3-answer
+#| echo: true
+salt_lake |>
+  filter(GEOID == "49035100100") |>
+  select(-NAME)
+```
+
+###
+
+In many cases, the margins of error exceed their corresponding estimates. Variable `B01001_025`, men age 85 and up, has an estimate of 17 and a margin of error of 20, so the tract may hold anywhere between 0 and 37 such men.
+
+### Exercise 4
+
+Replace the code in that chunk so that it counts, across every tract in `salt_lake`, the rows in which the margin of error is larger than the estimate. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-4
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it counts, across every tract in salt_lake, the rows in which the margin of error is larger than the estimate. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-4-answer
+#| echo: true
+salt_lake |>
+  count(moe > estimate)
+```
+
+###
+
+The margin of error is larger than the estimate in 1,576 of the 3,012 rows, more than half. This can make ACS data for small geographies problematic for planning and analysis purposes.
+
+### Exercise 5
+
+A potential solution to large margins of error for small estimates in the ACS is to aggregate data upwards until a satisfactory margin of error to estimate ratio is reached. A sum of estimates needs a margin of error of its own, which **tidycensus** can calculate.
+
+Replace the code in that chunk so that it aggregates `salt_lake`. Label each variable `Male` (`B01001_020` through `B01001_025`) or `Female` in a column named `sex`. Then, for each tract and sex, add up the estimates as `sum_est` and calculate the margin of error around that sum as `sum_moe`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-5
+#| echo: false
+learnr2::question(
+  "A potential solution to large margins of error for small estimates in the ACS is to aggregate data upwards until a satisfactory margin of error to estimate ratio is reached. A sum of estimates needs a margin of error of its own, which tidycensus can calculate. Replace the code in that chunk so that it aggregates salt_lake. Label each variable Male (B01001_020 through B01001_025) or Female in a column named sex. Then, for each tract and sex, add up the estimates as sum_est and calculate the margin of error around that sum as sum_moe. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-5-answer
+#| echo: true
+#| message: false
+salt_lake |>
+  mutate(sex = case_when(
+    str_sub(variable, start = -2) < "26" ~ "Male",
+    TRUE ~ "Female"
+  )) |>
+  group_by(GEOID, sex) |>
+  summarize(sum_est = sum(estimate),
+            sum_moe = moe_sum(moe, estimate))
+```
+
+###
+
+The margins of error relative to their estimates are now much more reasonable than in the disaggregated data. The men of tract `49035100100` have become one estimate of 64 with a margin of error of about 34, though the women of that tract, at 165 give or take 171, show that a single noisy row can still spoil a sum.
+
+### Exercise 6
+
+Replace the code in that chunk so that, after aggregating, it counts the rows in which the new margin of error is larger than the new estimate. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that, after aggregating, it counts the rows in which the new margin of error is larger than the new estimate. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-6-answer
+#| echo: true
+#| message: false
+salt_lake |>
+  mutate(sex = case_when(
+    str_sub(variable, start = -2) < "26" ~ "Male",
+    TRUE ~ "Female"
+  )) |>
+  group_by(GEOID, sex) |>
+  summarize(sum_est = sum(estimate),
+            sum_moe = moe_sum(moe, estimate)) |>
+  ungroup() |>
+  count(sum_moe > sum_est)
+```
+
+###
+
+The margin of error is larger than the estimate in 41 of the 502 groups, or 8 percent, down from 52 percent of the rows you started with. **tidycensus** has matching functions for a derived product, a derived ratio, and a derived proportion, each using a formula the Census Bureau publishes.
+
+### Exercise 7
+
+Replace the code in that chunk so that it plots the aggregated data: one point for each combination of tract and sex, with the summed estimate on the x-axis and its margin of error on the y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it plots the aggregated data: one point for each combination of tract and sex, with the summed estimate on the x-axis and its margin of error on the y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-7-answer
+#| echo: true
+#| message: false
+salt_lake |>
+  mutate(sex = case_when(
+    str_sub(variable, start = -2) < "26" ~ "Male",
+    TRUE ~ "Female"
+  )) |>
+  group_by(GEOID, sex) |>
+  summarize(sum_est = sum(estimate),
+            sum_moe = moe_sum(moe, estimate)) |>
+  ggplot(aes(x = sum_est, y = sum_moe)) +
+  geom_point()
+```
+
+###
+
+Each of the 502 points is the men, or the women, age 65 and up in one tract, drawn with the default 90 percent margin of error. A stricter margin of error will increase the size of the MOE relative to its estimate.
+
+### Exercise 8
+
+Improve the plot. Add a dashed line along which the margin of error equals the estimate, make the points partly transparent, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-8
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed line along which the margin of error equals the estimate, make the points partly transparent, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-in-salt-lake-county-8-answer
+#| echo: true
+#| message: false
+salt_lake |>
+  mutate(sex = case_when(
+    str_sub(variable, start = -2) < "26" ~ "Male",
+    TRUE ~ "Female"
+  )) |>
+  group_by(GEOID, sex) |>
+  summarize(sum_est = sum(estimate),
+            sum_moe = moe_sum(moe, estimate)) |>
+  ggplot(aes(x = sum_est, y = sum_moe)) +
+  geom_abline(linetype = "dashed") +
+  geom_point(alpha = 0.4, color = "navy") +
+  labs(
+    title = "Residents age 65 and up, by sex, in Salt Lake County's Census tracts",
+    subtitle = "With the age bands summed, the margin of error exceeds the estimate (points above\nthe dashed line) for 41 of 502 groups, down from 1,576 of 3,012 rows before",
+    x = "Estimate",
+    y = "Margin of error",
+    caption = "Source: 2016-2020 5-year ACS, US Census Bureau"
+  )
+```
+
+###
+
+The Census Bureau cautions that "All derived MOE methods are approximations" and that users should be careful with them. This means that your "best bet" is to first search the ACS tables to see if your data are found in aggregated form elsewhere before doing the aggregation and MOE estimation yourself.
+
+## Summary
+
+This tutorial covered [Chapter 3: Wrangling Census data with tidyverse tools](https://walker-data.com/census-r/wrangling-census-data-with-tidyverse-tools.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to normalize Census counts with a summary variable, compare groups with **tidyverse** tools, and read, aggregate, and respect the margins of error in the American Community Survey.
+
+For more on the **tidyverse** tools used here, read [*R for Data Science*](https://r4ds.hadley.nz/), which the chapter recommends. For the formulas behind derived margins of error, read the [Margins of error in the ACS](https://walker-data.com/tidycensus/articles/margins-of-error.html) article on the **tidycensus** website.
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/wrangling-census-data/blob/main/analysis.qmd
+```
+
+###
+
+Both of your plots come from a single survey, the 2016-2020 5-year ACS, and comparing one survey with another brings traps of its own. When a county or geographic entity changes its name, the Census Bureau assigns it a new `GEOID`, meaning that analysts need to take care when dealing with those changes.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/wrangling-census-data/
+```
+
+###
+
+The safest option for time-series analysis in the ACS is to use the Comparison Profile Tables. Using the Comparison Profile tables also brings the benefit of additional variable harmonization, such as inflation-adjusted income estimates.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "wrangling-census-data")
+```

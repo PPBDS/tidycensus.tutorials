@@ -1,0 +1,892 @@
+---
+title: "Exploring US Census Data with Visualization"
+subtitle: "Error bars for ACS margins of error, and a population pyramid from the Population Estimates Program."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 4
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+
+# maine_income <- get_acs(state = "Maine", geography = "county",
+#                         variables = c(hhincome = "B19013_001"), year = 2020)
+# write_rds(maine_income, "data/maine_income.rds")
+maine_income <- read_rds("data/maine_income.rds")
+
+# maine_pop <- get_decennial(state = "Maine", geography = "county",
+#                            variables = c(totalpop = "P1_001N"), year = 2020) |>
+#   arrange(desc(value))
+# write_rds(maine_pop, "data/maine_pop.rds")
+maine_pop <- read_rds("data/maine_pop.rds")
+
+# utah <- get_estimates(geography = "state", state = "UT",
+#                       product = "characteristics",
+#                       breakdown = c("SEX", "AGEGROUP"),
+#                       breakdown_labels = TRUE, year = 2019)
+# write_rds(utah, "data/utah.rds")
+utah <- read_rds("data/utah.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 4: Exploring US Census data with visualization](https://walker-data.com/census-r/exploring-us-census-data-with-visualization.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to show the margin of error around ACS estimates with error bars, judge whether a ranking of places can be trusted, and turn a table of population estimates into a population pyramid.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `census-visualization`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Exploring US Census Data with Visualization"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named census-visualization. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Exploring US Census Data with Visualization\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A critical part of the Census data analysis process is *data visualization*, where an analyst examines patterns and trends found in their data graphically. In many cases, the exploratory analyses outlined in the previous two chapters would be augmented significantly with accompanying graphics.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[tidycensus](https://walker-data.com/tidycensus/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and tidycensus, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+```
+
+###
+
+The **tidyverse** includes **[ggplot2](https://ggplot2.tidyverse.org/)**, which draws every plot in this tutorial. **ggplot2** is an ideal package for visualization of US Census data, especially when obtained in tidy format by the **tidycensus** package.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page. After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Each topic in this tutorial starts with a request to the Census API, so neither can begin without the key. It is saved in a file named `.Renviron` on this machine only, so a new Codespace needs the key installed again.
+
+## Household income in Maine
+
+An ACS estimate comes with a margin of error, and a plot which hides it can mislead. This topic ranks Maine's sixteen counties by median household income, and then asks how far that ranking can be trusted.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get median household income, variable `B19013_001`, for every county in Maine from the 2016-2020 5-year ACS. In the request itself, name the variable `hhincome`. Save the result as `maine_income`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get median household income, variable B19013_001, for every county in Maine from the 2016-2020 5-year ACS. In the request itself, name the variable hhincome. Save the result as maine_income, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+maine_income <- get_acs(
+  state = "Maine",
+  geography = "county",
+  variables = c(hhincome = "B19013_001"),
+  year = 2020
+)
+
+maine_income
+```
+
+```{r}
+#| label: household-income-in-maine-1-answer
+#| echo: false
+maine_income
+```
+
+###
+
+As discussed in Chapter 3, handling margins of error appropriately is of significant importance for analysts working with ACS data. The first row says that the median household in Androscoggin County has an income of \$55,002, give or take \$2,003.
+
+### Exercise 2
+
+Add a second request to that chunk: the total population, variable `P1_001N`, of every county in Maine from the 2020 decennial Census. In the request itself, name the variable `totalpop`. Sort the result from the largest county to the smallest, and save it as `maine_pop`. Print all 16 rows of `maine_pop` instead of printing `maine_income`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-2
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the total population, variable P1_001N, of every county in Maine from the 2020 decennial Census. In the request itself, name the variable totalpop. Sort the result from the largest county to the smallest, and save it as maine_pop. Print all 16 rows of maine_pop instead of printing maine_income. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+maine_income <- get_acs(
+  state = "Maine",
+  geography = "county",
+  variables = c(hhincome = "B19013_001"),
+  year = 2020
+)
+
+maine_pop <- get_decennial(
+  state = "Maine",
+  geography = "county",
+  variables = c(totalpop = "P1_001N"),
+  year = 2020
+) |>
+  arrange(desc(value))
+
+print(maine_pop, n = 16)
+```
+
+```{r}
+#| label: household-income-in-maine-2-answer
+#| echo: false
+print(maine_pop, n = 16)
+```
+
+###
+
+There are sixteen counties in Maine, ranging in population from a maximum of 303,069 to a minimum of 16,800. In turn, estimates for the counties with smaller population sizes are likely to be subject to a larger margin of error than those with larger baseline populations.
+
+### Exercise 3
+
+Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-3
+#| echo: false
+learnr2::question(
+  "Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+maine_income <- get_acs(
+  state = "Maine",
+  geography = "county",
+  variables = c(hhincome = "B19013_001"),
+  year = 2020
+)
+
+maine_pop <- get_decennial(
+  state = "Maine",
+  geography = "county",
+  variables = c(totalpop = "P1_001N"),
+  year = 2020
+) |>
+  arrange(desc(value))
+```
+
+###
+
+The two tables come from different programs. The decennial Census is a count of everyone, so `maine_pop` has a `value` column and no margin of error, while the ACS is a sample, so `maine_income` has an `estimate` and a `moe`.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Later renders read both tables from `analysis_cache` and never contact the Census Bureau. The tidy format returned by `get_acs()` is well-suited for visualization with **ggplot2**.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+One of the chapter's plots shows the share of commuters who take public transportation in the 20 largest metropolitan areas, where margins of error are too small to matter. However, if studying demographic trends for geographies of smaller population size - like counties, Census tracts, or block groups - comparisons can be subject to a considerable degree of uncertainty.
+
+### Exercise 6
+
+Add a new chunk that joins the two tables and shows each county's name, population, income estimate, and margin of error, with the largest margin of error first. Show all 16 rows. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that joins the two tables and shows each county's name, population, income estimate, and margin of error, with the largest margin of error first. Show all 16 rows. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: household-income-in-maine-6-answer
+#| echo: true
+maine_income |>
+  left_join(
+    select(maine_pop, GEOID, population = value),
+    by = "GEOID"
+  ) |>
+  select(NAME, population, estimate, moe) |>
+  arrange(desc(moe)) |>
+  print(n = 16)
+```
+
+###
+
+Specifically, margins of error around the estimated median household incomes vary from a low of \$1563 (Cumberland County) to a high of \$4616 (Sagadahoc County). The five most populous counties are the last five rows of your table: they have the five smallest margins of error.
+
+### Exercise 7
+
+Replace the code in that chunk so that it ranks the counties by income estimate, highest first, and shows each county's name, estimate, margin of error, and a new column, `gap`: how far its estimate is above that of the next county down. Show all 16 rows. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it ranks the counties by income estimate, highest first, and shows each county's name, estimate, margin of error, and a new column, gap: how far its estimate is above that of the next county down. Show all 16 rows. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: household-income-in-maine-7-answer
+#| echo: true
+maine_income |>
+  arrange(desc(estimate)) |>
+  mutate(gap = estimate - lead(estimate)) |>
+  select(NAME, estimate, moe, gap) |>
+  print(n = 16)
+```
+
+###
+
+In many cases, the margins of error around estimated county household income exceed the differences between counties of neighboring ranks, suggesting uncertainty in the ranks themselves. That is true of 11 of the 15 gaps in your table: Lincoln County leads Waldo County by \$91, with a margin of error of \$3,974.
+
+### Exercise 8
+
+Replace the code in that chunk so that it plots `maine_income`: income on the x-axis and one point per county, with the richest county at the top. Label each county with its name alone, without " County, Maine". Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: household-income-in-maine-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it plots maine_income: income on the x-axis and one point per county, with the richest county at the top. Label each county with its name alone, without \" County, Maine\". Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: household-income-in-maine-8-answer
+#| echo: true
+maine_income |>
+  mutate(NAME = str_remove(NAME, " County, Maine")) |>
+  ggplot(aes(x = estimate, y = reorder(NAME, estimate))) +
+  geom_point(size = 3, color = "darkgreen")
+```
+
+###
+
+The above visualization suggests a ranking of counties from the wealthiest (Cumberland) to the poorest (Piscataquis). Several county estimates on the chart are quite close to one another, which may mean that the ranking of counties is misleading given the margin of error around those estimates.
+
+### Exercise 9
+
+Add a horizontal error bar to each point, running from the county's estimate minus its margin of error to its estimate plus its margin of error. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: household-income-in-maine-9
+#| echo: false
+learnr2::question(
+  "Add a horizontal error bar to each point, running from the county's estimate minus its margin of error to its estimate plus its margin of error. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: household-income-in-maine-9-answer
+#| echo: true
+maine_income |>
+  mutate(NAME = str_remove(NAME, " County, Maine")) |>
+  ggplot(aes(x = estimate, y = reorder(NAME, estimate))) +
+  geom_errorbar(aes(xmin = estimate - moe, xmax = estimate + moe),
+                width = 0.5) +
+  geom_point(size = 3, color = "darkgreen")
+```
+
+###
+
+For example, while the ACS estimate suggests that Piscataquis County has the lowest median household income in Maine, the large margin of error around the estimate for Piscataquis County suggests that either Aroostook or Washington Counties *could* conceivably have lower median household incomes. The bar for Piscataquis reaches \$44,966, which is above the estimates for both Aroostook, \$43,791, and Washington, \$44,847.
+
+### Exercise 10
+
+Improve the plot. Show the incomes as dollars, and add a title, axis labels, and a caption which names the source and says what the bars are. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: household-income-in-maine-10
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show the incomes as dollars, and add a title, axis labels, and a caption which names the source and says what the bars are. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: household-income-in-maine-10-answer
+#| echo: true
+maine_income |>
+  mutate(NAME = str_remove(NAME, " County, Maine")) |>
+  ggplot(aes(x = estimate, y = reorder(NAME, estimate))) +
+  geom_errorbar(aes(xmin = estimate - moe, xmax = estimate + moe),
+                width = 0.5) +
+  geom_point(size = 3, color = "darkgreen") +
+  scale_x_continuous(labels = scales::label_dollar()) +
+  theme_minimal(base_size = 12.5) +
+  labs(
+    title = "Median household income in Maine's counties",
+    subtitle = "Cumberland leads, but most error bars overlap their neighbors'",
+    x = "2016-2020 ACS estimate",
+    y = NULL,
+    caption = "Bars show the margin of error around each estimate. Source: 2016-2020 5-year ACS"
+  )
+```
+
+###
+
+Additionally, while Hancock County has a higher estimated median household income than Lincoln, Waldo, and Knox Counties, the margin of error plot shows us that this ranking is subject to considerable uncertainty. Only two pairs of neighbors in the ranking have bars which do not overlap at all: Cumberland and York at the top, and Sagadahoc and Hancock.
+
+### Exercise 11
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Plot Maine incomes with margins of error
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: household-income-in-maine-11
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Plot Maine incomes with margins of error In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c81d2e (HEAD -> main, origin/main) Plot Maine incomes with margins of error
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+Error bars suit a ranking of places, and a trend over time needs something else. For a line chart of one county's estimates across many years, the chapter draws the margin of error as a shaded band around the line.
+
+## Age and sex in Utah
+
+A common method for visualizing the demographic structure of a particular area is the *population pyramid*. Population pyramids are typically constructed by visualizing population size or proportion on the x-axis; age cohort on the y-axis; and sex is represented categorically with male and female bars mirrored around a central axis.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that gets the 2019 population estimates for Utah from the Census Bureau's Population Estimates Program, broken down by sex and by age group, with a label rather than a code for each sex and each age group. Save the result as `utah`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-sex-in-utah-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that gets the 2019 population estimates for Utah from the Census Bureau's Population Estimates Program, broken down by sex and by age group, with a label rather than a code for each sex and each age group. Save the result as utah, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+utah <- get_estimates(
+  geography = "state",
+  state = "UT",
+  product = "characteristics",
+  breakdown = c("SEX", "AGEGROUP"),
+  breakdown_labels = TRUE,
+  year = 2019
+)
+
+utah
+```
+
+```{r}
+#| label: age-and-sex-in-utah-1-answer
+#| echo: false
+utah
+```
+
+###
+
+The function returns a long-form dataset in which each row represents population values broken down by age and sex for the state of Utah. The first row says that Utah had 3,205,958 residents in 2019.
+
+### Exercise 2
+
+Delete the line that prints `utah`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-sex-in-utah-2
+#| echo: false
+learnr2::question(
+  "Delete the line that prints utah, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+utah <- get_estimates(
+  geography = "state",
+  state = "UT",
+  product = "characteristics",
+  breakdown = c("SEX", "AGEGROUP"),
+  breakdown_labels = TRUE,
+  year = 2019
+)
+```
+
+###
+
+These numbers come from the Population Estimates Program, which updates the most recent decennial Census with births, deaths, and migration. They are not survey estimates, so the table has a `value` column and no margin of error.
+
+### Exercise 3
+
+Add a new chunk that shows, for each value of `SEX`, the number of rows in `utah` and the total of `value`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-sex-in-utah-3
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows, for each value of SEX, the number of rows in utah and the total of value. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-sex-in-utah-3-answer
+#| echo: true
+utah |>
+  group_by(SEX) |>
+  summarize(rows = n(), total = sum(value))
+```
+
+###
+
+The rows for both sexes add up to more than 18 million people, in a state of 3.2 million. Something in this table is counted more than once.
+
+### Exercise 4
+
+Replace the code in that chunk so that it shows all 32 rows for both sexes, largest `value` first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-sex-in-utah-4
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it shows all 32 rows for both sexes, largest value first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-sex-in-utah-4-answer
+#| echo: true
+utah |>
+  filter(SEX == "Both sexes") |>
+  arrange(desc(value)) |>
+  print(n = 32)
+```
+
+###
+
+The age groups overlap: a 30-year-old is counted in `All ages`, `18 to 64 years`, `25 to 44 years`, and `Age 30 to 34 years`, among others. The last row, `Median age`, is not a count at all.
+
+### Exercise 5
+
+Replace the code in that chunk so that it keeps only the five-year age bands, whose `AGEGROUP` begins with "Age", drops the rows for both sexes, and then shows the number of rows and the total of `value` for each sex, as before. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-and-sex-in-utah-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it keeps only the five-year age bands, whose AGEGROUP begins with \"Age\", drops the rows for both sexes, and then shows the number of rows and the total of value for each sex, as before. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-sex-in-utah-5-answer
+#| echo: true
+utah |>
+  filter(str_detect(AGEGROUP, "^Age"),
+         SEX != "Both sexes") |>
+  group_by(SEX) |>
+  summarize(rows = n(), total = sum(value))
+```
+
+###
+
+In the dataset returned by `get_estimates()`, five-year age bands are identified in the `AGEGROUP` column beginning with the word `"Age"`. The 18 bands for each sex now add up to 1,591,041 females and 1,614,917 males, which together are the 3,205,958 of the `All ages` row.
+
+### Exercise 6
+
+Replace the code in that chunk so that it keeps the same 36 rows, makes every value for males negative, and draws a horizontal bar chart: value on the x-axis, age group on the y-axis, and a fill color for each sex. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: age-and-sex-in-utah-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it keeps the same 36 rows, makes every value for males negative, and draws a horizontal bar chart: value on the x-axis, age group on the y-axis, and a fill color for each sex. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-sex-in-utah-6-answer
+#| echo: true
+utah |>
+  filter(str_detect(AGEGROUP, "^Age"),
+         SEX != "Both sexes") |>
+  mutate(value = ifelse(SEX == "Male", -value, value)) |>
+  ggplot(aes(x = value, y = AGEGROUP, fill = SEX)) +
+  geom_col()
+```
+
+###
+
+The visualization represents a functional population pyramid that is nonetheless in need of some cleanup. In particular, the axis labels are not informative; the y-axis tick labels have redundant information ("Age" and "years"); and the x-axis tick labels are difficult to parse.
+
+### Exercise 7
+
+Improve the plot. Label the x-axis in thousands of people, positive on both sides of zero, with the same range on each side. Drop "Age" and "years" from the age labels, choose your own two colors, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: age-and-sex-in-utah-7
+#| echo: false
+learnr2::question(
+  "Improve the plot. Label the x-axis in thousands of people, positive on both sides of zero, with the same range on each side. Drop \"Age\" and \"years\" from the age labels, choose your own two colors, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-and-sex-in-utah-7-answer
+#| echo: true
+utah |>
+  filter(str_detect(AGEGROUP, "^Age"),
+         SEX != "Both sexes") |>
+  mutate(value = ifelse(SEX == "Male", -value, value)) |>
+  ggplot(aes(x = value, y = AGEGROUP, fill = SEX)) +
+  geom_col(width = 0.95, alpha = 0.75) +
+  theme_minimal(base_size = 12) +
+  scale_x_continuous(
+    labels = ~ scales::label_number(scale = .001, suffix = "k")(abs(.x)),
+    limits = 140000 * c(-1, 1)
+  ) +
+  scale_y_discrete(labels = ~ str_remove_all(.x, "Age\\s|\\syears")) +
+  scale_fill_manual(values = c("darkred", "navy")) +
+  labs(
+    title = "Population structure in Utah",
+    subtitle = "Every five-year age band under 30 is larger than every band over 30",
+    x = "2019 Census Bureau population estimate",
+    y = NULL,
+    fill = NULL,
+    caption = "Data source: US Census Bureau population estimates & tidycensus R package"
+  )
+```
+
+###
+
+A wide base means a young population, and half of Utah's residents are younger than 31.3, the value in the `Median age` row. The base narrows at the very bottom: Utah has 247,803 children aged 0 to 4, against 267,985 aged 10 to 14.
+
+## Summary
+
+This tutorial covered [Chapter 4: Exploring US Census data with visualization](https://walker-data.com/census-r/exploring-us-census-data-with-visualization.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to show the margin of error around ACS estimates with error bars, judge whether a ranking of places can be trusted, and turn a table of population estimates into a population pyramid.
+
+For more on designing plots, read two free books which the chapter recommends: [*Fundamentals of Data Visualization*](https://clauswilke.com/dataviz/) by Claus Wilke and [*Data Visualization: A Practical Introduction*](https://socviz.co/) by Kieran Healy.
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots: Maine's counties with their error bars, and Utah's population pyramid. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots: Maine's counties with their error bars, and Utah's population pyramid. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/census-visualization/blob/main/analysis.qmd
+```
+
+###
+
+Faceted plots allow for the sub-division of a dataset into groups, which are then plotted side-by-side to facilitate comparisons between those groups. The chapter draws your pyramid once for every state, in panels arranged like a map of the country.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/census-visualization/
+```
+
+###
+
+The plots on your page are static images. The `ggplotly()` function can convert an existing **ggplot2** graphic into an interactive web visualization in a single line of code!
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "census-visualization")
+```

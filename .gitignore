@@ -1,0 +1,24 @@
+# R
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+.Renviron
+
+# R CMD check / build artifacts
+*.Rcheck/
+*.tar.gz
+
+# pkgdown output
+docs/
+
+# Quarto
+**/.quarto/
+**/*_files/
+inst/tutorials/*/_extensions/
+
+# OS
+.DS_Store
+
+# All HTML files
+**/*.html

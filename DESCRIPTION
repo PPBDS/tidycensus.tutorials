@@ -1,0 +1,50 @@
+Package: tidycensus.tutorials
+Title: Tutorials for Analyzing US Census Data
+Version: 0.0.1
+Authors@R:
+    c(
+    person(given = "David",
+           family = "Kane",
+           role = c("aut", "cre", "cph"),
+           email = "dave.kane@gmail.com",
+           comment = c(ORCID = "0000-0002-6660-3934")))
+Description: Collection of tutorials, one per chapter, accompanying
+    'Analyzing US Census Data: Methods, Maps, and Models in R' by Kyle
+    Walker. Students work through each chapter's ideas in R, using AI to
+    build an analysis in their own Quarto document. Built with the
+    'learnr2' package: each tutorial is a Quarto document rendered to a
+    static web page.
+Depends: R (>= 4.1.0)
+License: MIT + file LICENSE
+Copyright: See file inst/COPYRIGHTS for the figures and passages from
+    'Analyzing US Census Data', which are under CC BY-NC-ND 4.0 and may
+    not be used commercially or shared in altered form.
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Config/testthat/edition: 3
+BugReports: https://github.com/PPBDS/tidycensus.tutorials/issues
+URL: https://ppbds.github.io/tidycensus.tutorials/, https://github.com/PPBDS/tidycensus.tutorials
+Imports:
+    learnr2
+Suggests:
+    broom,
+    knitr,
+    lwgeom,
+    patchwork,
+    quarto,
+    scales,
+    segregation,
+    sf,
+    spdep,
+    srvyr,
+    survey,
+    testthat,
+    tidycensus (>= 2.0.0),
+    tidyverse,
+    tigris,
+    tmap (>= 4.0)
+Remotes:
+    PPBDS/learnr2
+SystemRequirements: Quarto command line tool
+    (https://github.com/quarto-dev/quarto-cli).

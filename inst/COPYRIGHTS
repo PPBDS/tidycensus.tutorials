@@ -1,0 +1,37 @@
+tidycensus.tutorials itself is released under the MIT license; see the LICENSE file.
+Copyright (c) 2026 tidycensus.tutorials authors.
+
+The tutorials include material from a third-party work, which remains under
+its own license.
+
+----------------------------------------------------------------------------
+Analyzing US Census Data: Methods, Maps, and Models in R
+  Kyle Walker
+  https://walker-data.com/census-r/
+  https://github.com/walkerke/census-with-r-book
+  License: Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
+  International (CC BY-NC-ND 4.0)
+  https://creativecommons.org/licenses/by-nc-nd/4.0/
+
+  Covered material:
+
+  inst/tutorials/*/images/fig-*.png
+    Figures from the book, each reproduced whole. Each file is named after
+    the book's own image file or the knitr chunk that draws the figure, with
+    a "fig-" prefix.
+    Changes: resized and compressed for the web. These are technical
+    modifications under Section 2(a)(4) of the license. No figure is
+    cropped, redrawn, recolored, or annotated.
+
+  Sentences copied into the tutorials' .qmd files
+    Sentences from the book, used as the tutorials' own prose without
+    quotation marks. Each is reproduced exactly as the book has it. No
+    sentence is adapted.
+
+  Each tutorial links the chapter it draws on in its first sentence, and the
+  last paragraph of its Summary credits that chapter for the sentences and
+  figures it uses, under CC BY-NC-ND 4.0.
+
+  This material is distributed under CC BY-NC-ND 4.0, not under the MIT
+  license that covers the rest of the package. It may not be used for
+  commercial purposes, and adaptations of it may not be shared.

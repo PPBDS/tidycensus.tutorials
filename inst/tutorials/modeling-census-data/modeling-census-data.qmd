@@ -1,0 +1,1210 @@
+---
+title: "Modeling US Census Data"
+subtitle: "Segregation indices for California's largest counties, and a regression model of home values in Dallas-Fort Worth whose residuals cluster in space."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 8
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+library(segregation)
+library(sf)
+library(spdep)
+library(broom)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+
+# ca_tracts <- get_acs(
+#   geography = "tract",
+#   variables = c(
+#     white = "B03002_003",
+#     black = "B03002_004",
+#     asian = "B03002_006",
+#     hispanic = "B03002_012"
+#   ),
+#   state = "CA",
+#   county = c(
+#     "Los Angeles", "San Diego", "Orange", "Riverside",
+#     "San Bernardino", "Santa Clara", "Alameda", "Sacramento"
+#   ),
+#   year = 2019
+# )
+# write_rds(ca_tracts, "data/ca_tracts.rds", compress = "xz")
+ca_tracts <- read_rds("data/ca_tracts.rds")
+
+# dfw_data <- get_acs(
+#   geography = "tract",
+#   variables = c(
+#     median_value = "B25077_001",
+#     median_rooms = "B25018_001",
+#     median_income = "DP03_0062",
+#     total_population = "B01003_001",
+#     median_age = "B01002_001",
+#     pct_college = "DP02_0068P",
+#     pct_foreign_born = "DP02_0094P",
+#     pct_white = "DP05_0077P",
+#     median_year_built = "B25037_001",
+#     percent_ooh = "DP04_0046P"
+#   ),
+#   state = "TX",
+#   county = c(
+#     "Collin", "Dallas", "Denton", "Ellis", "Hunt", "Kaufman",
+#     "Rockwall", "Johnson", "Parker", "Tarrant", "Wise"
+#   ),
+#   geometry = TRUE,
+#   output = "wide",
+#   year = 2020
+# )
+# write_rds(dfw_data, "data/dfw_data.rds", compress = "xz")
+dfw_data <- read_rds("data/dfw_data.rds")
+
+ca_race <- ca_tracts |>
+  separate(NAME, into = c("tract", "county", "state"), sep = ", ")
+
+dfw_model_data <- dfw_data |>
+  st_transform(32138) |>
+  select(-NAME, -ends_with("M")) |>
+  rename_with(~ str_remove(.x, "E$")) |>
+  mutate(
+    median_year_built = case_when(
+      median_year_built == 0 ~ 1939,
+      median_year_built == 18 ~ 2014,
+      .default = median_year_built
+    ),
+    median_structure_age = 2018 - median_year_built,
+    pop_density = total_population / (as.numeric(st_area(geometry)) / 1e6)
+  ) |>
+  na.omit()
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 8: Modeling US Census data](https://walker-data.com/census-r/modeling-us-census-data.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to measure residential segregation with the dissimilarity index from the **segregation** package, prepare ACS estimates for a regression model, fit a linear model of home values, and test its residuals for spatial autocorrelation.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `modeling-census-data`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Modeling US Census Data"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named modeling-census-data. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Modeling US Census Data\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The previous chapter included a range of examples illustrating methods for analyzing and exploring spatial datasets. Census data can also be used to derive models for explaining patterns that occur across regions or within cities.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tidycensus](https://walker-data.com/tidycensus/)**, **[segregation](https://elbersb.github.io/segregation/)**, **[sf](https://r-spatial.github.io/sf/)**, **[spdep](https://r-spatial.github.io/spdep/)**, and **[broom](https://broom.tidymodels.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tidycensus, segregation, sf, spdep, and broom, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+library(segregation)
+library(sf)
+library(spdep)
+library(broom)
+
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+A wide range of indices have been developed by social scientists to measure segregation and diversity, and in many cases are inherently linked with spatial Census data which are often the best way to measure these concepts. The **segregation** package computes them, and **broom** turns a fitted model into a tibble.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page. After you've signed up for an API key, be sure to activate the key from the email you receive from the Census Bureau so it works correctly. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Declaring `install = TRUE` when calling `census_api_key()` will install the key for use in future R sessions, which may be convenient for many users. It is saved in a file named `.Renviron` on this machine only, so a new Codespace needs the key installed again.
+
+## Segregation in California
+
+A large body of research in the social sciences is concerned with neighborhood *segregation* and *diversity*. This topic measures how far apart four groups live in the Census tracts of California's eight most populous counties.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get, for every Census tract in California's eight most populous counties, from the 2015-2019 5-year ACS, the population of four racial and ethnic groups. The counties are Los Angeles, San Diego, Orange, Riverside, San Bernardino, Santa Clara, Alameda, and Sacramento. In the request itself, name the variables: `white` is `B03002_003`, `black` is `B03002_004`, `asian` is `B03002_006`, and `hispanic` is `B03002_012`. Save the result as `ca_tracts`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get, for every Census tract in California's eight most populous counties, from the 2015-2019 5-year ACS, the population of four racial and ethnic groups. The counties are Los Angeles, San Diego, Orange, Riverside, San Bernardino, Santa Clara, Alameda, and Sacramento. In the request itself, name the variables: white is B03002_003, black is B03002_004, asian is B03002_006, and hispanic is B03002_012. Save the result as ca_tracts, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ca_tracts <- get_acs(
+  geography = "tract",
+  variables = c(
+    white = "B03002_003",
+    black = "B03002_004",
+    asian = "B03002_006",
+    hispanic = "B03002_012"
+  ),
+  state = "CA",
+  county = c(
+    "Los Angeles", "San Diego", "Orange", "Riverside",
+    "San Bernardino", "Santa Clara", "Alameda", "Sacramento"
+  ),
+  year = 2019
+)
+
+ca_tracts
+```
+
+```{r}
+#| label: segregation-in-california-1-answer
+#| echo: false
+ca_tracts
+```
+
+###
+
+The data are in long (tidy) form, the default used by **tidycensus**; this data structure is ideal for computing indices in the **segregation** package. The first three groups are non-Hispanic, so no resident is counted twice across the four rows of a tract.
+
+### Exercise 2
+
+Each tract's `NAME` holds its county. In that chunk, replace the line that prints `ca_tracts` with code that splits `NAME` into three columns, `tract`, `county`, and `state`, and saves the result as `ca_race`. Then show the number of tracts in each county, largest first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-2
+#| echo: false
+learnr2::question(
+  "Each tract's NAME holds its county. In that chunk, replace the line that prints ca_tracts with code that splits NAME into three columns, tract, county, and state, and saves the result as ca_race. Then show the number of tracts in each county, largest first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ca_tracts <- get_acs(
+  geography = "tract",
+  variables = c(
+    white = "B03002_003",
+    black = "B03002_004",
+    asian = "B03002_006",
+    hispanic = "B03002_012"
+  ),
+  state = "CA",
+  county = c(
+    "Los Angeles", "San Diego", "Orange", "Riverside",
+    "San Bernardino", "Santa Clara", "Alameda", "Sacramento"
+  ),
+  year = 2019
+)
+
+ca_race <- ca_tracts |>
+  separate(NAME, into = c("tract", "county", "state"), sep = ", ")
+
+ca_race |>
+  distinct(GEOID, county) |>
+  count(county, sort = TRUE)
+```
+
+```{r}
+#| label: segregation-in-california-2-answer
+#| echo: false
+ca_race |>
+  distinct(GEOID, county) |>
+  count(county, sort = TRUE)
+```
+
+###
+
+Los Angeles County has 2,346 of the 5,429 tracts, more than the next four counties together. The chapter itself studies California's largest urbanized areas, which takes tract boundaries and a spatial join, but a segregation index needs only counts, so counties serve here.
+
+### Exercise 3
+
+That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the code that counts tracts, so that the chunk only creates `ca_tracts` and `ca_race`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-3
+#| echo: false
+learnr2::question(
+  "That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the code that counts tracts, so that the chunk only creates ca_tracts and ca_race. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ca_tracts <- get_acs(
+  geography = "tract",
+  variables = c(
+    white = "B03002_003",
+    black = "B03002_004",
+    asian = "B03002_006",
+    hispanic = "B03002_012"
+  ),
+  state = "CA",
+  county = c(
+    "Los Angeles", "San Diego", "Orange", "Riverside",
+    "San Bernardino", "Santa Clara", "Alameda", "Sacramento"
+  ),
+  year = 2019
+)
+
+ca_race <- ca_tracts |>
+  separate(NAME, into = c("tract", "county", "state"), sep = ", ")
+```
+
+###
+
+Segregation as addressed here generally refers to the measurement of the extent to which two or more groups live apart from each other; diversity as a companion metric measures neighborhood heterogeneity among groups. A county can be diverse and segregated at once, if its groups are of similar size but live in different tracts.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Your four groups are the four largest in these counties: 10.6 million Hispanic residents, 8.7 million white, 4.2 million Asian, and 1.7 million Black. Depending on the goals of the study, other racial/ethnic groups (e.g. native American, native Hawaiian/Pacific Islander) should be added or removed as needed.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+The dissimilarity index is widely used to assess neighborhood segregation between two groups within a region. It adds up, over all the tracts of a region, the gap between the share of one group who live in a tract and the share of the other group who live there.
+
+### Exercise 6
+
+Add a new chunk that uses the **segregation** package to compute the dissimilarity index between the non-Hispanic white and Hispanic populations of Los Angeles County, with the Census tract as the unit. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that uses the segregation package to compute the dissimilarity index between the non-Hispanic white and Hispanic populations of Los Angeles County, with the Census tract as the unit. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: segregation-in-california-6-answer
+#| echo: true
+ca_race |>
+  filter(
+    variable %in% c("white", "hispanic"),
+    county == "Los Angeles County"
+  ) |>
+  dissimilarity(
+    group = "variable",
+    unit = "GEOID",
+    weight = "estimate"
+  )
+```
+
+###
+
+The index ranges from a low of 0 to a high of 1, where 0 represents perfect integration between the two groups and 1 represents complete segregation. A value of 0.62 means that 62 percent of either group would have to move to another tract for the two groups to be spread across Los Angeles County in the same way.
+
+### Exercise 7
+
+Replace the code in that chunk so that it computes the same index, between the non-Hispanic white and Hispanic populations, separately for each of the eight counties, with the most segregated county first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it computes the same index, between the non-Hispanic white and Hispanic populations, separately for each of the eight counties, with the most segregated county first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: segregation-in-california-7-answer
+#| echo: true
+ca_race |>
+  filter(variable %in% c("white", "hispanic")) |>
+  group_by(county) |>
+  group_modify(
+    ~ dissimilarity(.x, group = "variable", unit = "GEOID", weight = "estimate")
+  ) |>
+  arrange(desc(est))
+```
+
+###
+
+Riverside/San Bernardino and Sacramento are the least segregated of the large urban areas in the state. Your counties agree with the book's urbanized areas: Los Angeles County is first at 0.62, and Riverside County (0.39) and Sacramento County (0.35) are last.
+
+### Exercise 8
+
+Hispanic residents are one of three groups to compare with white residents. Replace the code in that chunk so that it computes the index for each county three times, between the non-Hispanic white population and each of the Hispanic, Black, and Asian populations, with a column named `pair` which says which. Then plot the 24 values: the index on the x-axis, the county on the y-axis, and a point colored by `pair`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: segregation-in-california-8
+#| echo: false
+learnr2::question(
+  "Hispanic residents are one of three groups to compare with white residents. Replace the code in that chunk so that it computes the index for each county three times, between the non-Hispanic white population and each of the Hispanic, Black, and Asian populations, with a column named pair which says which. Then plot the 24 values: the index on the x-axis, the county on the y-axis, and a point colored by pair. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: segregation-in-california-8-answer
+#| echo: true
+c("hispanic", "black", "asian") |>
+  map(
+    \(g) ca_race |>
+      filter(variable %in% c("white", g)) |>
+      group_by(county) |>
+      group_modify(
+        ~ dissimilarity(.x, group = "variable", unit = "GEOID", weight = "estimate")
+      ) |>
+      mutate(pair = g)
+  ) |>
+  list_rbind() |>
+  ggplot(aes(x = est, y = county, color = pair)) +
+  geom_point()
+```
+
+###
+
+One disadvantage of the dissimilarity index is that it only measures segregation between two groups. So a county has no single rank: Sacramento County is at the bottom for one pair and near the top for another.
+
+### Exercise 9
+
+Improve the plot. Order the counties from most to least segregated, drop the word "County" from their names, join each county's three points with a light line, and capitalize the group names. Add a title, an x-axis label which says what the index compares, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: segregation-in-california-9
+#| echo: false
+learnr2::question(
+  "Improve the plot. Order the counties from most to least segregated, drop the word \"County\" from their names, join each county's three points with a light line, and capitalize the group names. Add a title, an x-axis label which says what the index compares, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: segregation-in-california-9-answer
+#| echo: true
+#| fig-width: 8
+#| fig-height: 4.5
+c("hispanic", "black", "asian") |>
+  map(
+    \(g) ca_race |>
+      filter(variable %in% c("white", g)) |>
+      group_by(county) |>
+      group_modify(
+        ~ dissimilarity(.x, group = "variable", unit = "GEOID", weight = "estimate")
+      ) |>
+      mutate(pair = g)
+  ) |>
+  list_rbind() |>
+  ungroup() |>
+  mutate(
+    county = str_remove(county, " County") |> fct_reorder(est, .fun = max),
+    pair = str_to_title(pair)
+  ) |>
+  ggplot(aes(x = est, y = county, color = pair)) +
+  geom_line(aes(group = county), color = "grey80", linewidth = 1) +
+  geom_point(size = 3) +
+  scale_color_brewer(palette = "Dark2") +
+  theme_minimal() +
+  labs(
+    title = "Segregation from white residents in California's largest counties",
+    subtitle = "Los Angeles County is the most segregated for every group.\nSacramento County is last for Hispanic residents but second for Asian residents.",
+    x = "Dissimilarity index with the non-Hispanic white population, by Census tract",
+    y = NULL,
+    color = NULL,
+    caption = "Source: 2015-2019 ACS, US Census Bureau"
+  )
+```
+
+###
+
+For a state as diverse as California, we may be interested in measuring segregation and diversity between multiple groups at a time. The **segregation** package computes two indices which do so, the Mutual Information Index and Theil's Entropy Index, and on the second Los Angeles County is again the most segregated (0.30) and Sacramento County the least (0.13).
+
+### Exercise 10
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Compare segregation in eight California counties
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: segregation-in-california-10
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Compare segregation in eight California counties In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+7d2c9e4 (HEAD -> main, origin/main) Compare segregation in eight California counties
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+The book goes on to plot the diversity of each Los Angeles tract against its driving time from downtown, a curve it calls the *diversity gradient*. The structure of the diversity gradient suggests that Census tracts near to downtown tend to be segregated, and suburban tracts more likely to be integrated.
+
+## Home values in Dallas-Fort Worth
+
+The topic of study in this illustrative applied workflow will be median home value by Census tract in the Dallas-Fort Worth metropolitan area. You will request the data, repair one of its columns, fit a linear model, and find out what the model leaves unexplained.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that uses **tidycensus** to get ten variables for every Census tract in eleven Texas counties, from the 2016-2020 5-year ACS, in wide form, and with the geometry of each tract. The counties are Collin, Dallas, Denton, Ellis, Hunt, Kaufman, Rockwall, Johnson, Parker, Tarrant, and Wise. In the request itself, name the variables:
+
+- `median_value` is `B25077_001`, the median home value
+- `median_rooms` is `B25018_001`, the median number of rooms in a home
+- `median_income` is `DP03_0062`, the median household income
+- `total_population` is `B01003_001`
+- `median_age` is `B01002_001`, the median age of the population
+- `pct_college` is `DP02_0068P`, the percent of those 25 and up with a four-year degree
+- `pct_foreign_born` is `DP02_0094P`, the percent born outside the United States
+- `pct_white` is `DP05_0077P`, the percent non-Hispanic white
+- `median_year_built` is `B25037_001`, the median year in which housing was built
+- `percent_ooh` is `DP04_0046P`, the percent of housing units that are owner-occupied
+
+Save the result as `dfw_data`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tidycensus to get ten variables for every Census tract in eleven Texas counties, from the 2016-2020 5-year ACS, in wide form, and with the geometry of each tract. The counties are Collin, Dallas, Denton, Ellis, Hunt, Kaufman, Rockwall, Johnson, Parker, Tarrant, and Wise. In the request itself, name the variables: median_value is B25077_001, the median home value median_rooms is B25018_001, the median number of rooms in a home median_income is DP03_0062, the median household income total_population is B01003_001 median_age is B01002_001, the median age of the population pct_college is DP02_0068P, the percent of those 25 and up with a four-year degree pct_foreign_born is DP02_0094P, the percent born outside the United States pct_white is DP05_0077P, the percent non-Hispanic white median_year_built is B25037_001, the median year in which housing was built percent_ooh is DP04_0046P, the percent of housing units that are owner-occupied Save the result as dfw_data, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dfw_data <- get_acs(
+  geography = "tract",
+  variables = c(
+    median_value = "B25077_001",
+    median_rooms = "B25018_001",
+    median_income = "DP03_0062",
+    total_population = "B01003_001",
+    median_age = "B01002_001",
+    pct_college = "DP02_0068P",
+    pct_foreign_born = "DP02_0094P",
+    pct_white = "DP05_0077P",
+    median_year_built = "B25037_001",
+    percent_ooh = "DP04_0046P"
+  ),
+  state = "TX",
+  county = c(
+    "Collin", "Dallas", "Denton", "Ellis", "Hunt", "Kaufman",
+    "Rockwall", "Johnson", "Parker", "Tarrant", "Wise"
+  ),
+  geometry = TRUE,
+  output = "wide",
+  year = 2020
+)
+
+dfw_data
+```
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-1-answer
+#| echo: false
+dfw_data
+```
+
+###
+
+Data are returned from **tidycensus** with the argument `output = "wide"`, giving one column per variable. More exactly, each of the ten variables gives two columns for each of the 1,704 tracts: an estimate, whose name ends in `E`, and a margin of error, whose name ends in `M`.
+
+### Exercise 2
+
+Your rendered page shows a warning from **tidycensus** about the median year in which housing was built. In that chunk, replace the line that prints `dfw_data` with a table that counts the tracts with each value of `median_year_builtE`, smallest value first, without the geometry. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-2
+#| echo: false
+learnr2::question(
+  "Your rendered page shows a warning from tidycensus about the median year in which housing was built. In that chunk, replace the line that prints dfw_data with a table that counts the tracts with each value of median_year_builtE, smallest value first, without the geometry. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dfw_data <- get_acs(
+  geography = "tract",
+  variables = c(
+    median_value = "B25077_001",
+    median_rooms = "B25018_001",
+    median_income = "DP03_0062",
+    total_population = "B01003_001",
+    median_age = "B01002_001",
+    pct_college = "DP02_0068P",
+    pct_foreign_born = "DP02_0094P",
+    pct_white = "DP05_0077P",
+    median_year_built = "B25037_001",
+    percent_ooh = "DP04_0046P"
+  ),
+  state = "TX",
+  county = c(
+    "Collin", "Dallas", "Denton", "Ellis", "Hunt", "Kaufman",
+    "Rockwall", "Johnson", "Parker", "Tarrant", "Wise"
+  ),
+  geometry = TRUE,
+  output = "wide",
+  year = 2020
+)
+
+dfw_data |>
+  st_drop_geometry() |>
+  count(median_year_builtE)
+```
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-2-answer
+#| echo: false
+dfw_data |>
+  st_drop_geometry() |>
+  count(median_year_builtE)
+```
+
+###
+
+Thirty-five tracts hold a code, not a year: `0` means 1939 or earlier, and `18` means 2014 or later. The book subtracts this column from 2018 to get the age of a tract's housing, which makes the housing in those tracts 2,018 and 2,000 years old, and **tidycensus** has since added the warning you saw.
+
+### Exercise 3
+
+In that chunk, replace the table with code that prepares the data for a model and saves it as `dfw_model_data`. Transform the tracts to the coordinate reference system for north Texas whose EPSG code is 32138. Drop `NAME` and the margin of error columns, and remove the `E` from the end of each remaining column name. In `median_year_built`, replace the code `0` with 1939 and the code `18` with 2014. Add `median_structure_age`, which is 2018 minus the median year built, and `pop_density`, the number of people per square kilometer. Then drop every tract with a missing value. Print `dfw_model_data`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-3
+#| echo: false
+learnr2::question(
+  "In that chunk, replace the table with code that prepares the data for a model and saves it as dfw_model_data. Transform the tracts to the coordinate reference system for north Texas whose EPSG code is 32138. Drop NAME and the margin of error columns, and remove the E from the end of each remaining column name. In median_year_built, replace the code 0 with 1939 and the code 18 with 2014. Add median_structure_age, which is 2018 minus the median year built, and pop_density, the number of people per square kilometer. Then drop every tract with a missing value. Print dfw_model_data. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+dfw_data <- get_acs(
+  geography = "tract",
+  variables = c(
+    median_value = "B25077_001",
+    median_rooms = "B25018_001",
+    median_income = "DP03_0062",
+    total_population = "B01003_001",
+    median_age = "B01002_001",
+    pct_college = "DP02_0068P",
+    pct_foreign_born = "DP02_0094P",
+    pct_white = "DP05_0077P",
+    median_year_built = "B25037_001",
+    percent_ooh = "DP04_0046P"
+  ),
+  state = "TX",
+  county = c(
+    "Collin", "Dallas", "Denton", "Ellis", "Hunt", "Kaufman",
+    "Rockwall", "Johnson", "Parker", "Tarrant", "Wise"
+  ),
+  geometry = TRUE,
+  output = "wide",
+  year = 2020
+)
+
+dfw_model_data <- dfw_data |>
+  st_transform(32138) |>
+  select(-NAME, -ends_with("M")) |>
+  rename_with(~ str_remove(.x, "E$")) |>
+  mutate(
+    median_year_built = case_when(
+      median_year_built == 0 ~ 1939,
+      median_year_built == 18 ~ 2014,
+      .default = median_year_built
+    ),
+    median_structure_age = 2018 - median_year_built,
+    pop_density = total_population / (as.numeric(st_area(geometry)) / 1e6)
+  ) |>
+  na.omit()
+
+dfw_model_data
+```
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-3-answer
+#| echo: false
+dfw_model_data
+```
+
+###
+
+A common term used when preparing data for regression modeling is "feature engineering," which refers to the transformation of predictors in ways that better represent the relationships between those predictors and the outcome variable. Of the 1,704 tracts, 1,559 have a value for every variable, and the median age of their housing now runs from 4 to 79 years.
+
+### Exercise 4
+
+Delete the line that prints `dfw_model_data`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-4
+#| echo: false
+learnr2::question(
+  "Delete the line that prints dfw_model_data, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+dfw_data <- get_acs(
+  geography = "tract",
+  variables = c(
+    median_value = "B25077_001",
+    median_rooms = "B25018_001",
+    median_income = "DP03_0062",
+    total_population = "B01003_001",
+    median_age = "B01002_001",
+    pct_college = "DP02_0068P",
+    pct_foreign_born = "DP02_0094P",
+    pct_white = "DP05_0077P",
+    median_year_built = "B25037_001",
+    percent_ooh = "DP04_0046P"
+  ),
+  state = "TX",
+  county = c(
+    "Collin", "Dallas", "Denton", "Ellis", "Hunt", "Kaufman",
+    "Rockwall", "Johnson", "Parker", "Tarrant", "Wise"
+  ),
+  geometry = TRUE,
+  output = "wide",
+  year = 2020
+)
+
+dfw_model_data <- dfw_data |>
+  st_transform(32138) |>
+  select(-NAME, -ends_with("M")) |>
+  rename_with(~ str_remove(.x, "E$")) |>
+  mutate(
+    median_year_built = case_when(
+      median_year_built == 0 ~ 1939,
+      median_year_built == 18 ~ 2014,
+      .default = median_year_built
+    ),
+    median_structure_age = 2018 - median_year_built,
+    pop_density = total_population / (as.numeric(st_area(geometry)) / 1e6)
+  ) |>
+  na.omit()
+```
+
+###
+
+In the social sciences, the goal of regression modeling is commonly to understand the relationships between a variable under study, termed an *outcome variable*, and one or more *predictors* that are believed to have some influence on the outcome variable. Here the outcome variable is `median_value`, and the other variables are the predictors.
+
+### Exercise 5
+
+Add a new chunk that draws a histogram of the median home value of the tracts in `dfw_model_data`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-5
+#| echo: false
+learnr2::question(
+  "Add a new chunk that draws a histogram of the median home value of the tracts in dfw_model_data. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-5-answer
+#| echo: true
+ggplot(dfw_model_data, aes(x = median_value)) +
+  geom_histogram(bins = 50)
+```
+
+###
+
+As is common with home values in metropolitan regions, the data distribution is right-skewed with a clustering of Census tracts on the lower end of the distribution of values and a long tail of very expensive areas, generally located north of downtown Dallas. This can lead to downstream violations of normality in model residuals.
+
+### Exercise 6
+
+Change the histogram so that it shows the natural logarithm of the median home value. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-6
+#| echo: false
+learnr2::question(
+  "Change the histogram so that it shows the natural logarithm of the median home value. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-6-answer
+#| echo: true
+ggplot(dfw_model_data, aes(x = log(median_value))) +
+  geom_histogram(bins = 50)
+```
+
+###
+
+The logged values are close to symmetric around 12.3, the logarithm of the median tract's \$221,400. The short bar at the far right of both histograms is two tracts at \$2,000,001, which is the Census Bureau's code for any median above two million dollars.
+
+### Exercise 7
+
+Replace the code in that chunk so that it fits a linear model, saved as `model1`, of the logarithm of `median_value` on ten predictors from `dfw_model_data`: `median_rooms`, `median_income`, `pct_college`, `pct_foreign_born`, `pct_white`, `median_age`, `median_structure_age`, `percent_ooh`, `pop_density`, and `total_population`. Show the coefficients as a tibble, using **broom**. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it fits a linear model, saved as model1, of the logarithm of median_value on ten predictors from dfw_model_data: median_rooms, median_income, pct_college, pct_foreign_born, pct_white, median_age, median_structure_age, percent_ooh, pop_density, and total_population. Show the coefficients as a tibble, using broom. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-7-answer
+#| echo: true
+model1 <- lm(
+  log(median_value) ~ median_rooms + median_income + pct_college +
+    pct_foreign_born + pct_white + median_age + median_structure_age +
+    percent_ooh + pop_density + total_population,
+  data = dfw_model_data
+)
+
+tidy(model1)
+```
+
+###
+
+Somewhat surprisingly, `median_rooms` does not appear to have a significant relationship with median home value as per the model. Its *p*-value is 0.475 because tracts with more rooms are also tracts with higher incomes (a correlation of 0.78), and such *collinearity* between predictors is what the **[car](https://cran.r-project.org/package=car)** package's variance inflation factor measures.
+
+### Exercise 8
+
+A linear model assumes that its errors are independent of one another. Add to that chunk, in place of the table of coefficients: neighbors for the tracts in `dfw_model_data`, by queen contiguity, spatial weights made from them, and a test of Moran's *I* for the residuals of `model1`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-8
+#| echo: false
+learnr2::question(
+  "A linear model assumes that its errors are independent of one another. Add to that chunk, in place of the table of coefficients: neighbors for the tracts in dfw_model_data, by queen contiguity, spatial weights made from them, and a test of Moran's *I* for the residuals of model1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-8-answer
+#| echo: true
+model1 <- lm(
+  log(median_value) ~ median_rooms + median_income + pct_college +
+    pct_foreign_born + pct_white + median_age + median_structure_age +
+    percent_ooh + pop_density + total_population,
+  data = dfw_model_data
+)
+
+wts <- dfw_model_data |>
+  poly2nb() |>
+  nb2listw()
+
+moran.test(residuals(model1), wts)
+```
+
+###
+
+A core assumption of the linear model is that the errors are independent of one another and normally distributed. Moran's *I* for the residuals is 0.17, with a *p*-value below 0.001, so the model's errors in neighboring tracts resemble one another.
+
+### Exercise 9
+
+Replace the weights and the test with a map of the residuals of `model1`, with each tract in `dfw_model_data` filled by its residual and no tract borders. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-9
+#| echo: false
+learnr2::question(
+  "Replace the weights and the test with a map of the residuals of model1, with each tract in dfw_model_data filled by its residual and no tract borders. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-9-answer
+#| echo: true
+model1 <- lm(
+  log(median_value) ~ median_rooms + median_income + pct_college +
+    pct_foreign_born + pct_white + median_age + median_structure_age +
+    percent_ooh + pop_density + total_population,
+  data = dfw_model_data
+)
+
+dfw_model_data |>
+  mutate(residual = residuals(model1)) |>
+  ggplot(aes(fill = residual)) +
+  geom_sf(color = NA)
+```
+
+###
+
+The plot illustrates the positive spatial autocorrelation in the residuals, suggesting that the assumption of independence in the model error term is violated. The blank patches are the 145 tracts with a missing value, and the model predicts too much across Hunt County, in the northeast corner, where the average residual is -0.31.
+
+### Exercise 10
+
+Improve the map. Use a diverging palette centered on zero, limited to residuals between -1 and 1 so that a few extreme tracts do not wash out the rest. Remove the grid and the axes. Add a title, a legend title, and a caption which names the source and the model and says what a positive residual means. Add a subtitle which states the main thing you learn from the map and from Moran's *I*. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-10
+#| echo: false
+learnr2::question(
+  "Improve the map. Use a diverging palette centered on zero, limited to residuals between -1 and 1 so that a few extreme tracts do not wash out the rest. Remove the grid and the axes. Add a title, a legend title, and a caption which names the source and the model and says what a positive residual means. Add a subtitle which states the main thing you learn from the map and from Moran's *I*. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: home-values-in-dallas-fort-worth-10-answer
+#| echo: true
+#| fig-width: 8
+#| fig-height: 6
+model1 <- lm(
+  log(median_value) ~ median_rooms + median_income + pct_college +
+    pct_foreign_born + pct_white + median_age + median_structure_age +
+    percent_ooh + pop_density + total_population,
+  data = dfw_model_data
+)
+
+dfw_model_data |>
+  mutate(residual = residuals(model1)) |>
+  ggplot(aes(fill = residual)) +
+  geom_sf(color = NA) +
+  scale_fill_distiller(
+    palette = "RdBu",
+    limits = c(-1, 1),
+    oob = scales::squish
+  ) +
+  theme_void() +
+  labs(
+    title = "Where a model of home values misses in Dallas-Fort Worth",
+    subtitle = "Neighboring tracts miss in the same direction: Moran's I of the residuals is 0.17",
+    fill = "Residual of\nlog home value",
+    caption = "Source: 2016-2020 ACS, US Census Bureau. Linear model of the log of median\nhome value in 1,559 Census tracts. Red tracts are worth more than the model predicts."
+  )
+```
+
+###
+
+To resolve this issue, we can turn to *spatial regression methods*. The **[spatialreg](https://r-spatial.github.io/spatialreg/)** package fits the two main kinds, the spatial lag model and the spatial error model, each of which adds a term for what happens in a tract's neighbors.
+
+## Summary
+
+This tutorial covered [Chapter 8: Modeling US Census data](https://walker-data.com/census-r/modeling-us-census-data.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to measure residential segregation with the dissimilarity index from the **segregation** package, prepare ACS estimates for a regression model, fit a linear model of home values, and test its residuals for spatial autocorrelation.
+
+For more on segregation indices, read the [website of the **segregation** package](https://elbersb.github.io/segregation/). For more on regression, read [*An Introduction to Statistical Learning*](https://www.statlearning.com/), which the book itself recommends.
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your plot of segregation in eight California counties and your map of the residuals of a model of home values in Dallas-Fort Worth. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your plot of segregation in eight California counties and your map of the residuals of a model of home values in Dallas-Fort Worth. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/modeling-census-data/blob/main/analysis.qmd
+```
+
+###
+
+Your model estimates one relationship for the whole region, and *geographically weighted regression* fits a separate one around each tract. It is possible that a relationship between a predictor and the outcome variable that is observed for the entire region *on average* may vary significantly from neighborhood to neighborhood.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/modeling-census-data/
+```
+
+###
+
+The chapter ends by sorting the same Dallas-Fort Worth tracts into six kinds of neighborhood, using principal components and *k*-means clustering. In industry, geodemographics are widely used for marketing and customer segmentation purposes.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "modeling-census-data")
+```

@@ -1,0 +1,863 @@
+---
+title: "Census Geographic Data and Applications in R"
+subtitle: "Boundary files from tigris as simple features: TIGER/Line and cartographic boundaries, coordinate reference systems, and a national map."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 5
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tigris)
+library(sf)
+library(patchwork)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was downloaded once from the Census Bureau and saved, so
+# that this tutorial renders without the web. Students make the live requests
+# in their own analysis.qmd. To refresh one, run its commented request and
+# write_rds() line.
+
+# mi_counties <- counties("MI", year = 2020)
+# write_rds(mi_counties, "data/mi_counties.rds", compress = "xz")
+mi_counties <- read_rds("data/mi_counties.rds")
+
+# mi_counties_cb <- counties("MI", cb = TRUE, year = 2020)
+# write_rds(mi_counties_cb, "data/mi_counties_cb.rds", compress = "xz")
+mi_counties_cb <- read_rds("data/mi_counties_cb.rds")
+
+# us_states <- states(cb = TRUE, resolution = "20m", year = 2020)
+# write_rds(us_states, "data/us_states.rds", compress = "xz")
+us_states <- read_rds("data/us_states.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 5: Census geographic data and applications in R](https://walker-data.com/census-r/census-geographic-data-and-applications-in-r.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to download Census Bureau boundary files with **tigris**, read the simple features objects that come back, tell TIGER/Line files from cartographic boundary files, and use coordinate reference systems and shifted geometry to map the whole country.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `census-geographic-data`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Census Geographic Data and Applications in R"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named census-geographic-data. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Census Geographic Data and Applications in R\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+As discussed in previous chapters of this book, Census and ACS data are associated with *geographies*, which are units at which the data are aggregated. These defined geographies are represented in the [US Census Bureau's TIGER/Line database](https://www2.census.gov/geo/pdfs/maps-data/data/tiger/tgrshp2019/TGRSHP2019_TechDoc.pdf), where the acronym **TIGER** stands for *Topologically Integrated Geographic Encoding and Referencing*.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tigris](https://github.com/walkerke/tigris)**, **[sf](https://r-spatial.github.io/sf/)**, and **[patchwork](https://patchwork.data-imaginist.com/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tigris, sf, and patchwork, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tigris)
+library(sf)
+library(patchwork)
+
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+Functions in **tigris** *download* a requested Census geographic dataset from the US Census Bureau website, then *load* the dataset into R as a spatial object. By specifying `options(tigris_use_cache = TRUE)`, users can instruct tigris to download shapefiles to a cache directory on their computers for future use rather than a temporary directory as **tigris** does by default.
+
+## Counties in Michigan
+
+The Census Bureau publishes the boundaries of every place it counts. This topic downloads the boundaries of Michigan's counties in the Bureau's two kinds of file, and finds out why the two look so different.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tigris** to get the TIGER/Line boundaries of the counties of Michigan for 2020. Save the result as `mi_counties`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tigris to get the TIGER/Line boundaries of the counties of Michigan for 2020. Save the result as mi_counties, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+mi_counties <- counties("MI", year = 2020)
+
+mi_counties
+```
+
+```{r}
+#| label: counties-in-michigan-1-answer
+#| echo: false
+mi_counties
+```
+
+###
+
+When a simple features object is printed, the information above the data frame gives some additional geographic context to the coordinates in the `geometry` column. Here it reports 83 features, one per county, of geometry type `MULTIPOLYGON`, with coordinates in a system named NAD83.
+
+### Exercise 2
+
+The columns `ALAND` and `AWATER` give the land area and the water area of each county in square meters. In that chunk, replace the line that prints `mi_counties` with a table of the five counties in which water is the largest share of the total area. Show each county's name, its land and water areas in square kilometers, and the percent of its area that is water. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-2
+#| echo: false
+learnr2::question(
+  "The columns ALAND and AWATER give the land area and the water area of each county in square meters. In that chunk, replace the line that prints mi_counties with a table of the five counties in which water is the largest share of the total area. Show each county's name, its land and water areas in square kilometers, and the percent of its area that is water. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+mi_counties <- counties("MI", year = 2020)
+
+mi_counties |>
+  st_drop_geometry() |>
+  mutate(
+    land_km2 = round(ALAND / 1e6),
+    water_km2 = round(AWATER / 1e6),
+    pct_water = round(100 * AWATER / (ALAND + AWATER))
+  ) |>
+  slice_max(pct_water, n = 5) |>
+  select(NAME, land_km2, water_km2, pct_water)
+```
+
+```{r}
+#| label: counties-in-michigan-2-answer
+#| echo: false
+mi_counties |>
+  st_drop_geometry() |>
+  mutate(
+    land_km2 = round(ALAND / 1e6),
+    water_km2 = round(AWATER / 1e6),
+    pct_water = round(100 * AWATER / (ALAND + AWATER))
+  ) |>
+  slice_max(pct_water, n = 5) |>
+  select(NAME, land_km2, water_km2, pct_water)
+```
+
+###
+
+Keweenaw County is 91% water, and 20 of Michigan's 83 counties are more than half water. Our code dropped the `geometry` column to make a plain table, because an **sf** object otherwise carries its geometry through every step.
+
+### Exercise 3
+
+In that chunk, replace the table with a map of `mi_counties`, made with **[ggplot2](https://ggplot2.tidyverse.org/)**. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-in-michigan-3
+#| echo: false
+learnr2::question(
+  "In that chunk, replace the table with a map of mi_counties, made with ggplot2. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+mi_counties <- counties("MI", year = 2020)
+
+ggplot(mi_counties) +
+  geom_sf()
+```
+
+```{r}
+#| label: counties-in-michigan-3-answer
+#| echo: false
+ggplot(mi_counties) +
+  geom_sf()
+```
+
+###
+
+The TIGER/Line shapefiles include water area for geographic features, connecting the Upper Peninsula of Michigan with the southern part of the state and giving an unfamiliar representation of Michigan's land area. Keweenaw County is the large shape at the top of the map, and nearly all of it is Lake Superior.
+
+### Exercise 4
+
+Add a second request to that chunk: the same counties, for the same year, from the Census Bureau's cartographic boundary files. Save it as `mi_counties_cb`, and map it instead of `mi_counties`. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-in-michigan-4
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the same counties, for the same year, from the Census Bureau's cartographic boundary files. Save it as mi_counties_cb, and map it instead of mi_counties. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+mi_counties <- counties("MI", year = 2020)
+mi_counties_cb <- counties("MI", cb = TRUE, year = 2020)
+
+ggplot(mi_counties_cb) +
+  geom_sf()
+```
+
+```{r}
+#| label: counties-in-michigan-4-answer
+#| echo: false
+ggplot(mi_counties_cb) +
+  geom_sf()
+```
+
+###
+
+In addition to the core TIGER/Line shapefiles, after which the **tigris** package is named, the Census Bureau also makes available *cartographic boundary shapefiles*. These files are derived from the TIGER/Line shapefiles but are generalized in the interior and clipped to the shoreline of the United States, making them a better choice in many cases than the TIGER/Line shapefiles for thematic mapping.
+
+### Exercise 5
+
+Both requests download a file from the Census Bureau and read it into R on every render. The next three exercises cache them. First, clean up: delete the code that draws the map, so that the chunk only creates the two objects. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-5
+#| echo: false
+learnr2::question(
+  "Both requests download a file from the Census Bureau and read it into R on every render. The next three exercises cache them. First, clean up: delete the code that draws the map, so that the chunk only creates the two objects. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+mi_counties <- counties("MI", year = 2020)
+mi_counties_cb <- counties("MI", cb = TRUE, year = 2020)
+```
+
+###
+
+As the cartographic boundary file shows islands and a distinct coastline, it will be the better option for most thematic mapping projects. The two files describe the same 83 counties, and their `ALAND` and `AWATER` columns are identical.
+
+### Exercise 6
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-6
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+Quarto's `analysis_cache` holds the two R objects, and **tigris** keeps its own cache of the shapefiles it downloads, in a directory outside your repo. When shapefile caching is turned on, **tigris** will then look first in the cache directory to see if a requested shapefile is already there.
+
+### Exercise 7
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-7
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+While some geographies are reasonably static, such as state boundaries, others change regularly with each decennial US Census, such as Census tracts, block groups, and blocks. So a request for boundaries should name its year, as both of yours do.
+
+### Exercise 8
+
+Add a new chunk that draws the two maps side by side: `mi_counties` on the left and `mi_counties_cb` on the right. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-in-michigan-8
+#| echo: false
+learnr2::question(
+  "Add a new chunk that draws the two maps side by side: mi_counties on the left and mi_counties_cb on the right. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-in-michigan-8-answer
+#| echo: true
+(ggplot(mi_counties) + geom_sf()) +
+  (ggplot(mi_counties_cb) + geom_sf())
+```
+
+###
+
+By default, ggplot2 includes its standard grey grid with latitude and longitude values displayed along the axes. For many cartographic applications, an analyst will want to remove this background information.
+
+### Exercise 9
+
+Improve the pair of maps. Remove the grid and the axes from both, and give each map a title which names its kind of file. Then give the pair as a whole a title, a caption naming the source, and a subtitle which states the main thing you learn from comparing the maps. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: counties-in-michigan-9
+#| echo: false
+learnr2::question(
+  "Improve the pair of maps. Remove the grid and the axes from both, and give each map a title which names its kind of file. Then give the pair as a whole a title, a caption naming the source, and a subtitle which states the main thing you learn from comparing the maps. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: counties-in-michigan-9-answer
+#| echo: true
+#| fig-width: 8
+#| fig-height: 5
+(ggplot(mi_counties) +
+  geom_sf(fill = "grey90") +
+  theme_void() +
+  labs(title = "TIGER/Line")) +
+  (ggplot(mi_counties_cb) +
+    geom_sf(fill = "grey90") +
+    theme_void() +
+    labs(title = "Cartographic boundary")) +
+  plot_annotation(
+    title = "Two boundary files for Michigan's 83 counties",
+    subtitle = "TIGER/Line boundaries run out into the Great Lakes: 41% of the area they enclose is water",
+    caption = "Source: 2020 TIGER/Line and cartographic boundary shapefiles, US Census Bureau"
+  )
+```
+
+###
+
+Generally speaking, areal Census features are returned with the geometry type `MULTIPOLYGON`. The cartographic boundary file needs it: its 83 counties are made of 193 separate shapes, among them Isle Royale, the long island at the top, which belongs to Keweenaw County.
+
+### Exercise 10
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Map Michigan's counties in two boundary files
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: counties-in-michigan-10
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Map Michigan's counties in two boundary files In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c81d2e (HEAD -> main, origin/main) Map Michigan's counties in two boundary files
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+Your maps are static images, and the **[mapview](https://r-spatial.github.io/mapview/)** package makes the other kind. With a single call to its function `mapview()`, **mapview** visualizes geographic data on an interactive, zoomable map.
+
+## A national map
+
+A map of the whole country has to put Alaska, Hawaii, and Puerto Rico somewhere. This topic takes one file of state boundaries from a first map that fails to a map that shows every state at its true size.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that uses **tigris** to get the cartographic boundaries of the US states for 2020 at the most generalized resolution, `"20m"`. Save the result as `us_states`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: a-national-map-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tigris to get the cartographic boundaries of the US states for 2020 at the most generalized resolution, \"20m\". Save the result as us_states, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+us_states <- states(cb = TRUE, resolution = "20m", year = 2020)
+
+us_states
+```
+
+```{r}
+#| label: a-national-map-1-answer
+#| echo: false
+us_states
+```
+
+###
+
+The 52 features are the 50 states, the District of Columbia, and Puerto Rico. The bounding box runs from a longitude of -179.17 to a longitude of 179.77, which is almost all the way around the Earth.
+
+### Exercise 2
+
+Delete the line that prints `us_states`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: a-national-map-2
+#| echo: false
+learnr2::question(
+  "Delete the line that prints us_states, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+us_states <- states(cb = TRUE, resolution = "20m", year = 2020)
+```
+
+###
+
+When using the `cb = TRUE` argument with counties and larger geographies, users can also specify one of three resolutions with the `resolution` argument: `"500k"` (the default), `"5m"`, or `"20m"`, with higher values representing more generalized boundaries and smaller file sizes. Your counties of Michigan came at `"500k"`, and these states at `"20m"`, which is plenty for a map of the whole country.
+
+### Exercise 3
+
+Add a new chunk that shows the five states with the most land, with each state's name and its land area in square kilometers. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: a-national-map-3
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows the five states with the most land, with each state's name and its land area in square kilometers. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-3-answer
+#| echo: true
+us_states |>
+  st_drop_geometry() |>
+  mutate(land_km2 = round(ALAND / 1e6)) |>
+  slice_max(land_km2, n = 5) |>
+  select(NAME, land_km2)
+```
+
+###
+
+Alaska has 1,478,941 square kilometers of land, which is 2.2 times as much as Texas. A good map of the states should make that plain.
+
+### Exercise 4
+
+Replace the code in that chunk so that it prints the coordinate reference system of `us_states`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: a-national-map-4
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it prints the coordinate reference system of us_states. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-4-answer
+#| echo: true
+st_crs(us_states)
+```
+
+###
+
+All Census Bureau datasets are stored in the "NAD83" geographic coordinate system, which refers to the North American Datum of 1983. Its coordinates are longitudes and latitudes, in degrees, and the `4269` in the last line is a short code by which you can name this system.
+
+### Exercise 5
+
+Replace the code in that chunk so that it maps `us_states` with **ggplot2**. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: a-national-map-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it maps us_states with ggplot2. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-5-answer
+#| echo: true
+ggplot(us_states) +
+  geom_sf()
+```
+
+###
+
+The plot does not work well, in part because the Aleutian Islands in far west Alaska cross the 180 degree line of longitude and are plotted on the opposite side of the map. They are the specks at the right edge of the map, which is why the bounding box was so wide.
+
+### Exercise 6
+
+Change the map so that it is drawn in a projected coordinate reference system made for the continental United States: the Albers Equal Area projection, whose code is `ESRI:102003`. Change only how the map is displayed, not the data. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: a-national-map-6
+#| echo: false
+learnr2::question(
+  "Change the map so that it is drawn in a projected coordinate reference system made for the continental United States: the Albers Equal Area projection, whose code is ESRI:102003. Change only how the map is displayed, not the data. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-6-answer
+#| echo: true
+ggplot(us_states) +
+  geom_sf() +
+  coord_sf(crs = "ESRI:102003")
+```
+
+###
+
+While this representation puts all territories in their appropriate locations, it is clearly not appropriate for Alaska, Hawaii, and Puerto Rico which appear distorted. This coordinate reference system is also not ideal for comparative mapping of states given the large amount of blank space between the states on the map.
+
+### Exercise 7
+
+**tigris** can move Alaska, Hawaii, and Puerto Rico next to the continental United States. Replace the code in that chunk so that it shifts the geometry of `us_states`, with the default settings, and maps the result. The shifted states come in a projected coordinate reference system of their own, so the map no longer needs to set one. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: a-national-map-7
+#| echo: false
+learnr2::question(
+  "tigris can move Alaska, Hawaii, and Puerto Rico next to the continental United States. Replace the code in that chunk so that it shifts the geometry of us_states, with the default settings, and maps the result. The shifted states come in a projected coordinate reference system of their own, so the map no longer needs to set one. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-7-answer
+#| echo: true
+us_states |>
+  shift_geometry() |>
+  ggplot() +
+  geom_sf()
+```
+
+###
+
+This view uses two default arguments: `preserve_area = FALSE`, which shrinks Alaska and inflates Hawaii and Puerto Rico, and `position = "below"`, which places these areas below the continental United States. Alaska is drawn at a quarter of its true area, so it looks smaller than Texas.
+
+### Exercise 8
+
+Change the shift so that Alaska, Hawaii, and Puerto Rico keep their true areas, and are placed outside the continental United States, rather than below it. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: a-national-map-8
+#| echo: false
+learnr2::question(
+  "Change the shift so that Alaska, Hawaii, and Puerto Rico keep their true areas, and are placed outside the continental United States, rather than below it. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-8-answer
+#| echo: true
+us_states |>
+  shift_geometry(preserve_area = TRUE, position = "outside") |>
+  ggplot() +
+  geom_sf()
+```
+
+###
+
+The areas of Alaska, Hawaii, and Puerto Rico are preserved relative to the continental United States, and the three areas are directionally in their correct positions while still in proximity to the continental US for national display. Just make sure you use the same arguments in `shift_geometry()` for all layers or they will end up misaligned!
+
+### Exercise 9
+
+Improve the map. Remove the grid and the axes, fill Alaska and Texas with a color that sets them apart from the other states, and add a title and a caption which names the source and says which areas have been moved. Add a subtitle which states the main thing you learn from the map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: a-national-map-9
+#| echo: false
+learnr2::question(
+  "Improve the map. Remove the grid and the axes, fill Alaska and Texas with a color that sets them apart from the other states, and add a title and a caption which names the source and says which areas have been moved. Add a subtitle which states the main thing you learn from the map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: a-national-map-9-answer
+#| echo: true
+us_states |>
+  shift_geometry(preserve_area = TRUE, position = "outside") |>
+  ggplot() +
+  geom_sf(aes(fill = NAME %in% c("Alaska", "Texas")), show.legend = FALSE) +
+  scale_fill_manual(values = c("grey90", "steelblue")) +
+  theme_void() +
+  labs(
+    title = "The United States, with every state at its true size",
+    subtitle = "Alaska has more than twice the land area of Texas",
+    caption = "Source: 2020 cartographic boundary shapefiles, US Census Bureau.\nAlaska, Hawaii, and Puerto Rico are moved toward the other states."
+  )
+```
+
+###
+
+The map now agrees with the table of land areas: Alaska is more than twice the size of Texas. In addition to spatial objects obtained with tigris, `shift_geometry()` can shift and rescale other geographic datasets for display in this way.
+
+## Summary
+
+This tutorial covered [Chapter 5: Census geographic data and applications in R](https://walker-data.com/census-r/census-geographic-data-and-applications-in-r.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to download Census Bureau boundary files with **tigris**, read the simple features objects that come back, tell TIGER/Line files from cartographic boundary files, and use coordinate reference systems and shifted geometry to map the whole country.
+
+For more on simple features, read the [Simple Features for R](https://r-spatial.github.io/sf/articles/sf1.html) article on the **sf** website. For more on coordinate reference systems, read the chapter [Reprojecting geographic data](https://r.geocompx.org/reproj-geo-data) in *Geocomputation with R*, which the book itself recommends.
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two maps: Michigan's counties in two kinds of boundary file, and the states with Alaska at its true size. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two maps: Michigan's counties in two kinds of boundary file, and the states with Alaska at its true size. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/census-geographic-data/blob/main/analysis.qmd
+```
+
+###
+
+Vector data are typically represented as either *points, lines*, or *polygons*, and **tigris** gives access to all three types. Every file in this tutorial held polygons, but **tigris** also returns roads as lines and Census landmarks as points.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/census-geographic-data/
+```
+
+###
+
+Thousands of projected CRSs exist - each that are appropriate for minimizing data distortion in a specific part of the world. The **[crsuggest](https://github.com/walkerke/crsuggest)** package, by the book's author, suggests the ones that suit whatever data you give it.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "census-geographic-data")
+```

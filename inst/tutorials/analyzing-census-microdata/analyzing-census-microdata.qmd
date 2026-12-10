@@ -1,0 +1,1119 @@
+---
+title: "Analyzing Census Microdata"
+subtitle: "Weighted tabulations of ACS microdata, a map by PUMA, and standard errors and margins of error from replicate weights with srvyr."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 10
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(srvyr)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested or downloaded once and saved, so that this
+# tutorial renders without the web. Students make the live requests in their
+# own analysis.qmd. To refresh one, run its commented request and write_rds()
+# line.
+#
+# The Census API returns PUMS rows in an order that changes from one request
+# to the next, so the two get_pums() results are sorted by SERIALNO before
+# they are saved. A student's rows are the same rows in another order.
+
+# ms_hh_data <- get_pums(variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+#                        state = "MS", survey = "acs1", year = 2024,
+#                        variables_filter = list(SPORDER = 1, TEN = 3),
+#                        recode = TRUE) |>
+#   arrange(SERIALNO)
+# write_rds(ms_hh_data, "data/ms_hh_data.rds", compress = "xz")
+ms_hh_data <- read_rds("data/ms_hh_data.rds")
+
+# ms_acs <- get_acs(geography = "state", state = "MS", variables = "B25063_002",
+#                   survey = "acs1", year = 2024)
+# write_rds(ms_acs, "data/ms_acs.rds")
+ms_acs <- read_rds("data/ms_acs.rds")
+
+# ms_pumas <- pumas("MS", cb = TRUE, year = 2020)
+# write_rds(ms_pumas, "data/ms_pumas.rds", compress = "xz")
+ms_pumas <- read_rds("data/ms_pumas.rds")
+
+# ms_hh_replicate <- get_pums(variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+#                             state = "MS", survey = "acs1", year = 2024,
+#                             variables_filter = list(SPORDER = 1, TEN = 3),
+#                             recode = TRUE, rep_weights = "housing") |>
+#   arrange(SERIALNO)
+# write_rds(ms_hh_replicate, "data/ms_hh_replicate.rds", compress = "xz")
+ms_hh_replicate <- read_rds("data/ms_hh_replicate.rds")
+
+# Built from a saved object, as the student builds it, so not saved itself.
+ms_hh_svy <- to_survey(ms_hh_replicate, type = "housing", design = "rep_weights")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 10: Analyzing Census microdata](https://walker-data.com/census-r/analyzing-census-microdata.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to tabulate ACS microdata with its household weights, check a tabulation against the published ACS estimate, map an estimate by PUMA, and use replicate weights with **tidycensus** and **srvyr** to give each estimate a standard error and a margin of error.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `analyzing-census-microdata`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Analyzing Census Microdata"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named analyzing-census-microdata. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Analyzing Census Microdata\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A major benefit of using the individual-level microdata returned by `get_pums()` is the ability to create detailed, granular estimates of ACS data. While the aggregate ACS data available with `get_acs()` includes tens of thousands of indicators to choose from, researchers and analysts still may be interested in cross-tabulations not available in the aggregate files.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tidycensus](https://walker-data.com/tidycensus/)**, **[tigris](https://github.com/walkerke/tigris)**, and **[srvyr](http://gdfe.co/srvyr/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tidycensus, tigris, and srvyr, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(srvyr)
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+The **[survey](https://r-survey.r-forge.r-project.org/survey/)** package is R's standard tool for surveys with complex sample designs, and **srvyr** puts the **tidyverse**'s verbs on top of it. Loading **srvyr** brings in what it needs from **survey**.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html), and activate the key from the email the Census Bureau sends you.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. Sign up for a free one at the Census API key signup page, and activate the key from the email the Census Bureau sends you. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Analysts must pay careful attention to the structure of the PUMS datasets in order to produce accurate estimates and handle errors appropriately. This tutorial takes those two jobs in turn: estimates in the first topic, errors in the second.
+
+## Rent burden in Mississippi
+
+A household that spends a large share of its income on rent is called rent-burdened. This topic uses ACS microdata on Mississippi's renters to estimate how common that is for different kinds of household, and in different parts of the state.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get microdata for Mississippi from the 2024 1-year ACS PUMS. Ask for the variables `PUMA`, `GRPIP`, `RAC1P`, `HISP`, and `HHT`, with recoded labels. Filter the request so that it returns only the householder (`SPORDER` of 1) of each household that rents for cash (`TEN` of 3). Save the result as `ms_hh_data`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get microdata for Mississippi from the 2024 1-year ACS PUMS. Ask for the variables PUMA, GRPIP, RAC1P, HISP, and HHT, with recoded labels. Filter the request so that it returns only the householder (SPORDER of 1) of each household that rents for cash (TEN of 3). Save the result as ms_hh_data, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_hh_data <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE
+)
+
+ms_hh_data
+```
+
+```{r}
+#| label: rent-burden-in-mississippi-1-answer
+#| echo: false
+ms_hh_data
+```
+
+###
+
+The `variables_filter` argument is used to filter the sample to only renter-occupied households paying cash rent, speeding download times. The table has 2,448 rows, one for each such household that answered the survey and was released in the PUMS.
+
+### Exercise 2
+
+Add a second request to that chunk: the published ACS estimate of the number of renter-occupied housing units paying cash rent in Mississippi, variable `B25063_002`, from the 2024 1-year ACS. Save it as `ms_acs`. Print it instead of `ms_hh_data`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-2
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the published ACS estimate of the number of renter-occupied housing units paying cash rent in Mississippi, variable B25063_002, from the 2024 1-year ACS. Save it as ms_acs. Print it instead of ms_hh_data. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_hh_data <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE
+)
+
+ms_acs <- get_acs(
+  geography = "state",
+  state = "MS",
+  variables = "B25063_002",
+  survey = "acs1",
+  year = 2024
+)
+
+ms_acs
+```
+
+```{r}
+#| label: rent-burden-in-mississippi-2-answer
+#| echo: false
+ms_acs
+```
+
+###
+
+The Census Bureau's own count of the households in your microdata is 306,626, with a margin of error of 10,274. As the aggregate ACS data are based on a larger sample, its data aggregations will be preferable to those produced with PUMS data.
+
+### Exercise 3
+
+Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-3
+#| echo: false
+learnr2::question(
+  "Both requests go to the Census Bureau again on every render. The next three exercises cache them. First, clean up: delete the line that prints, so that the chunk only creates the two objects. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_hh_data <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE
+)
+
+ms_acs <- get_acs(
+  geography = "state",
+  state = "MS",
+  variables = "B25063_002",
+  survey = "acs1",
+  year = 2024
+)
+```
+
+###
+
+Our guiding research question is as follows: how does rent burden vary by race/ethnicity and household type for Mississippi households? This requires obtaining data on rent burden (gross rent as percentage of household income) with variable `GRPIP`; race and ethnicity with variables `RAC1P` and `HISP`; and household type with variable `HHT`.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the two saved objects.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the two saved objects. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+PUMS datasets are *weighted* samples, in which each person or household is not considered unique or individual, but rather representative of multiple other persons or households. The household weights in `ms_hh_data` run from 4 to 1,322.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+Every row carries a household weight, `WGTP`, and a person weight, `PWGTP`. These weights can loosely be interpreted as the number of households or persons represented by each individual row in the PUMS data.
+
+### Exercise 6
+
+Add a new chunk that shows the number of rows in `ms_hh_data` and the number of households those rows stand for, which is the sum of the household weight, `WGTP`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows the number of rows in ms_hh_data and the number of households those rows stand for, which is the sum of the household weight, WGTP. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: rent-burden-in-mississippi-6-answer
+#| echo: true
+ms_hh_data |>
+  summarize(rows = n(), households = sum(WGTP))
+```
+
+###
+
+Your 2,448 rows stand for 303,644 households, which is 2,982 fewer than the published 306,626. The Census Bureau expects this: "Because PUMS data consist of a subset of the full ACS sample, tabulations from the ACS PUMS will not match those from published tables of ACS data."
+
+### Exercise 7
+
+Replace the code in that chunk. Give each household a `race_ethnicity`: Hispanic when `HISP` is anything but `"01"`, and otherwise White when `RAC1P` is `"1"`, Black when it is `"2"`, and Other for the rest. Give each a `married` value: Married when `HHT` is `"1"`, and otherwise Not married. Leave out the Other households. Then show, for each combination of the two, the number of rows and the weighted proportion of households whose gross rent, `GRPIP`, is 40 percent or more of household income. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk. Give each household a race_ethnicity: Hispanic when HISP is anything but \"01\", and otherwise White when RAC1P is \"1\", Black when it is \"2\", and Other for the rest. Give each a married value: Married when HHT is \"1\", and otherwise Not married. Leave out the Other households. Then show, for each combination of the two, the number of rows and the weighted proportion of households whose gross rent, GRPIP, is 40 percent or more of household income. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: rent-burden-in-mississippi-7-answer
+#| echo: true
+ms_hh_data |>
+  mutate(
+    race_ethnicity = case_when(
+      HISP != "01" ~ "Hispanic",
+      RAC1P == "1" ~ "White",
+      RAC1P == "2" ~ "Black",
+      .default = "Other"
+    ),
+    married = if_else(HHT == "1", "Married", "Not married")
+  ) |>
+  filter(race_ethnicity != "Other") |>
+  summarize(
+    rows = n(),
+    prop_above_40 = sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = c(race_ethnicity, married)
+  ) |>
+  arrange(race_ethnicity, married)
+```
+
+###
+
+For each of the three racial/ethnic groups, there is a distinctive financial advantage for married-couple households over non-married households; this is particularly pronounced for Black householders. Among Black householders, 40 percent of the unmarried and 14 percent of the married pay 40 percent or more of their income in rent.
+
+### Exercise 8
+
+Replace the code in that chunk so that it keeps only the unmarried Black households: those with `HISP` of `"01"`, `RAC1P` of `"2"`, and an `HHT` other than `"1"`. For each PUMA, show the number of rows and the weighted percentage of households whose gross rent is 40 percent or more of income, with the highest percentage first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it keeps only the unmarried Black households: those with HISP of \"01\", RAC1P of \"2\", and an HHT other than \"1\". For each PUMA, show the number of rows and the weighted percentage of households whose gross rent is 40 percent or more of income, with the highest percentage first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: rent-burden-in-mississippi-8-answer
+#| echo: true
+ms_hh_data |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  summarize(
+    rows = n(),
+    percent_above_40 = 100 * sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = PUMA
+  ) |>
+  arrange(desc(percent_above_40))
+```
+
+###
+
+The output dataset has one row per PUMA and is suitable for joining to the spatial dataset for visualization. Look at the `rows` column first: the 68 percent at the top comes from 24 households, and one PUMA lower down has only 13.
+
+### Exercise 9
+
+Add a new chunk, with `#| message: false`, that uses **tigris** to download the 2020 cartographic boundary file of Mississippi's PUMAs, and saves it as `ms_pumas`. In the same chunk, compute the percentage for each PUMA as in the previous chunk, without the count of rows, and save it as `ms_data_for_map`. Join it to `ms_pumas`, whose PUMA codes are in the column `PUMACE20`, and map the percentage. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: rent-burden-in-mississippi-9
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tigris to download the 2020 cartographic boundary file of Mississippi's PUMAs, and saves it as ms_pumas. In the same chunk, compute the percentage for each PUMA as in the previous chunk, without the count of rows, and save it as ms_data_for_map. Join it to ms_pumas, whose PUMA codes are in the column PUMACE20, and map the percentage. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_pumas <- pumas("MS", cb = TRUE, year = 2020)
+
+ms_data_for_map <- ms_hh_data |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  summarize(
+    percent_above_40 = 100 * sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = PUMA
+  )
+
+ms_pumas |>
+  left_join(ms_data_for_map, by = c("PUMACE20" = "PUMA")) |>
+  ggplot(aes(fill = percent_above_40)) +
+  geom_sf()
+```
+
+```{r}
+#| label: rent-burden-in-mississippi-9-answer
+#| echo: false
+#| fig-height: 6
+ms_data_for_map <- ms_hh_data |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  summarize(
+    percent_above_40 = 100 * sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = PUMA
+  )
+
+ms_pumas |>
+  left_join(ms_data_for_map, by = c("PUMACE20" = "PUMA")) |>
+  ggplot(aes(fill = percent_above_40)) +
+  geom_sf()
+```
+
+###
+
+As discussed in the previous chapter, the most granular geography available in the PUMS data is the PUMA, which generally includes 100,000-200,000 people. Mississippi has 21, and PUMS data from 2022 on use the PUMAs that were drawn after the 2020 Census.
+
+### Exercise 10
+
+Improve the map. Use a palette that runs from light to dark red, remove the grid and the axes, and add a title, a legend title, and a caption naming the source. Add a subtitle which states the main thing you learn from the map. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: rent-burden-in-mississippi-10
+#| echo: false
+learnr2::question(
+  "Improve the map. Use a palette that runs from light to dark red, remove the grid and the axes, and add a title, a legend title, and a caption naming the source. Add a subtitle which states the main thing you learn from the map. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_pumas <- pumas("MS", cb = TRUE, year = 2020)
+
+ms_data_for_map <- ms_hh_data |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  summarize(
+    percent_above_40 = 100 * sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = PUMA
+  )
+
+ms_pumas |>
+  left_join(ms_data_for_map, by = c("PUMACE20" = "PUMA")) |>
+  ggplot(aes(fill = percent_above_40)) +
+  geom_sf(color = "white") +
+  scale_fill_distiller(palette = "Reds", direction = 1) +
+  theme_void() +
+  labs(
+    title = "Rent-burdened unmarried Black renter households in Mississippi",
+    subtitle = "The share is highest on the Gulf Coast: 68% around Gulfport, 60% around Biloxi",
+    fill = "% paying 40%\nor more of\nincome in rent",
+    caption = "Source: 2024 1-year ACS PUMS, US Census Bureau. Areas are PUMAs."
+  )
+```
+
+```{r}
+#| label: rent-burden-in-mississippi-10-answer
+#| echo: false
+#| fig-height: 6
+ms_data_for_map <- ms_hh_data |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  summarize(
+    percent_above_40 = 100 * sum(WGTP[GRPIP >= 40]) / sum(WGTP),
+    .by = PUMA
+  )
+
+ms_pumas |>
+  left_join(ms_data_for_map, by = c("PUMACE20" = "PUMA")) |>
+  ggplot(aes(fill = percent_above_40)) +
+  geom_sf(color = "white") +
+  scale_fill_distiller(palette = "Reds", direction = 1) +
+  theme_void() +
+  labs(
+    title = "Rent-burdened unmarried Black renter households in Mississippi",
+    subtitle = "The share is highest on the Gulf Coast: 68% around Gulfport, 60% around Biloxi",
+    fill = "% paying 40%\nor more of\nincome in rent",
+    caption = "Source: 2024 1-year ACS PUMS, US Census Bureau. Areas are PUMAs."
+  )
+```
+
+###
+
+The map illustrates geographic variations in our indicator of interest. In particular, unmarried Black households are particularly rent-burdened along the Gulf Coast, with over half of households paying at least 40 percent of their household incomes in gross rent.
+
+### Exercise 11
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Map rent burden in Mississippi by PUMA
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: rent-burden-in-mississippi-11
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Map rent burden in Mississippi by PUMA In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+7d2c4e1 (HEAD -> main, origin/main) Map rent burden in Mississippi by PUMA
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+Given that PUMS data are individual-level records and not aggregates, standard errors and in turn margins of error must be computed by the analyst. The published estimate came with a margin of error, and nothing on your map says how far any of its 21 numbers might be from the truth.
+
+## Margins of error from replicate weights
+
+As earlier chapters have addressed, the American Community Survey is based on a *sample* of the US population and in turn subject to sampling error. This becomes particularly acute when dealing with small sub-populations like those explored at the PUMA level in the previous section.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that makes the same request as `ms_hh_data`, for the 2024 1-year ACS PUMS, and also asks for the household replicate weights. Save the result as `ms_hh_replicate`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that makes the same request as ms_hh_data, for the 2024 1-year ACS PUMS, and also asks for the household replicate weights. Save the result as ms_hh_replicate, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_hh_replicate <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE,
+  rep_weights = "housing"
+)
+
+ms_hh_replicate
+```
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-1-answer
+#| echo: false
+ms_hh_replicate
+```
+
+###
+
+The `rep_weights` parameter in `get_pums()` makes it easier for users to retrieve the replicate weights variables without having to request all 80 directly. The table has grown from 16 columns to 96: `WGTP1` through `WGTP80` are 80 more household weights for the same 2,448 households.
+
+### Exercise 2
+
+Add to that chunk: use **tidycensus** to convert `ms_hh_replicate` to a survey object built on the household replicate weights, and save it as `ms_hh_svy`. Print the class of `ms_hh_svy` instead of printing `ms_hh_replicate`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-2
+#| echo: false
+learnr2::question(
+  "Add to that chunk: use tidycensus to convert ms_hh_replicate to a survey object built on the household replicate weights, and save it as ms_hh_svy. Print the class of ms_hh_svy instead of printing ms_hh_replicate. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ms_hh_replicate <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE,
+  rep_weights = "housing"
+)
+
+ms_hh_svy <- to_survey(
+  ms_hh_replicate,
+  type = "housing",
+  design = "rep_weights"
+)
+
+class(ms_hh_svy)
+```
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-2-answer
+#| echo: false
+class(ms_hh_svy)
+```
+
+###
+
+**tidycensus** includes a function, `to_survey()`, to convert ACS microdata to **survey** or **srvyr** objects in a way that incorporates the recommended formula for SDR standard error calculation with replicate weights. The `to_survey()` function returns the original dataset as an object of class `tbl_svy` and `svyrep.design` with minimal hassle.
+
+### Exercise 3
+
+Delete the line that prints the class, so that the chunk only creates its two objects, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-3
+#| echo: false
+learnr2::question(
+  "Delete the line that prints the class, so that the chunk only creates its two objects, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+ms_hh_replicate <- get_pums(
+  variables = c("PUMA", "GRPIP", "RAC1P", "HISP", "HHT"),
+  state = "MS",
+  survey = "acs1",
+  year = 2024,
+  variables_filter = list(SPORDER = 1, TEN = 3),
+  recode = TRUE,
+  rep_weights = "housing"
+)
+
+ms_hh_svy <- to_survey(
+  ms_hh_replicate,
+  type = "housing",
+  design = "rep_weights"
+)
+```
+
+###
+
+The Census Bureau recommends using the *Successive Difference Replication* method to compute standard errors around derived estimates from PUMS data. Each replicate weight gives a slightly different estimate, and the spread of those 80 estimates around the one from `WGTP` becomes the standard error.
+
+### Exercise 4
+
+Add a new chunk that uses **srvyr** to count the households that `ms_hh_svy` stands for, with the standard error of that count. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-4
+#| echo: false
+learnr2::question(
+  "Add a new chunk that uses srvyr to count the households that ms_hh_svy stands for, with the standard error of that count. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-4-answer
+#| echo: true
+ms_hh_svy |>
+  survey_count()
+```
+
+###
+
+srvyr's `survey_*()` family of functions automatically calculates standard errors around tabulated estimates using tidyverse-equivalent functions. The count is the 303,644 you got by summing `WGTP`, and it now has a standard error of 6,689.
+
+### Exercise 5
+
+To convert standard errors to *margins of error* around the derived PUMS estimates, analysts should multiply the standard errors by the following coefficients:
+
+-   90 percent confidence level: 1.645
+
+-   95 percent confidence level: 1.96
+
+-   99 percent confidence level: 2.576
+
+Add a column, `n_moe`, with the margin of error of the count at a 90 percent confidence level, the level the Census Bureau uses for its published margins. Below that table, print `ms_acs`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-5
+#| echo: false
+learnr2::question(
+  "To convert standard errors to *margins of error* around the derived PUMS estimates, analysts should multiply the standard errors by the following coefficients: - 90 percent confidence level: 1.645 - 95 percent confidence level: 1.96 - 99 percent confidence level: 2.576 Add a column, n_moe, with the margin of error of the count at a 90 percent confidence level, the level the Census Bureau uses for its published margins. Below that table, print ms_acs. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-5-answer
+#| echo: true
+ms_hh_svy |>
+  survey_count() |>
+  mutate(n_moe = n_se * 1.645)
+
+ms_acs
+```
+
+###
+
+Your estimate from the PUMS is 303,644, give or take 11,004, and the published estimate is 306,626, give or take 10,274. Each estimate lies inside the other's margin, and the PUMS margin is the wider one because the PUMS is a subset of the full ACS sample.
+
+### Exercise 6
+
+Replace the code in that chunk. Starting from `ms_hh_svy`, keep only the unmarried Black households, as you did for the map. For each PUMA, estimate the proportion of households whose gross rent is 40 percent or more of income, with its standard error, and add a column, `moe`, with the margin of error at a 90 percent confidence level. Show the highest proportion first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk. Starting from ms_hh_svy, keep only the unmarried Black households, as you did for the map. For each PUMA, estimate the proportion of households whose gross rent is 40 percent or more of income, with its standard error, and add a column, moe, with the margin of error at a 90 percent confidence level. Show the highest proportion first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-6-answer
+#| echo: true
+ms_hh_svy |>
+  filter(HISP == "01", RAC1P == "2", HHT != "1") |>
+  group_by(PUMA) |>
+  summarize(prop_above_40 = survey_mean(GRPIP >= 40)) |>
+  mutate(moe = prop_above_40_se * 1.645) |>
+  arrange(desc(prop_above_40))
+```
+
+###
+
+PUMA `02001`, around Gulfport, is 68 percent give or take 19.5 points, and PUMA `01101`, the cities of Jackson and Clinton, is 45.5 percent give or take 9.5, so the data cannot say which is higher. For analysis of subpopulations, `srvyr::filter()` works like `survey::subset()` for appropriate standard error estimation.
+
+### Exercise 7
+
+Replace the code in that chunk. Starting from `ms_hh_svy`, make the `race_ethnicity` and `married` columns as you did in the last topic, and leave out the Other households. For each combination of the two, estimate the proportion of households whose gross rent is 40 percent or more of income, with its standard error, and add a column, `prop_above_40_moe`, with the margin of error at a 90 percent confidence level. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk. Starting from ms_hh_svy, make the race_ethnicity and married columns as you did in the last topic, and leave out the Other households. For each combination of the two, estimate the proportion of households whose gross rent is 40 percent or more of income, with its standard error, and add a column, prop_above_40_moe, with the margin of error at a 90 percent confidence level. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-7-answer
+#| echo: true
+ms_hh_svy |>
+  mutate(
+    race_ethnicity = case_when(
+      HISP != "01" ~ "Hispanic",
+      RAC1P == "1" ~ "White",
+      RAC1P == "2" ~ "Black",
+      .default = "Other"
+    ),
+    married = if_else(HHT == "1", "Married", "Not married")
+  ) |>
+  filter(race_ethnicity != "Other") |>
+  group_by(race_ethnicity, married) |>
+  summarize(prop_above_40 = survey_mean(GRPIP >= 40)) |>
+  mutate(prop_above_40_moe = prop_above_40_se * 1.645)
+```
+
+###
+
+The derived estimates are the same as before, but the **srvyr** workflow also returns standard errors. The two Hispanic groups, with 38 and 68 rows, have standard errors of 6 and 7 percentage points, at least twice those of any other group.
+
+### Exercise 8
+
+Add to that chunk, so that it plots the six estimates instead of printing them: one point per group, labeled with its race/ethnicity and marital status, the highest proportion at the top, and an error bar that shows each margin of error. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-8
+#| echo: false
+learnr2::question(
+  "Add to that chunk, so that it plots the six estimates instead of printing them: one point per group, labeled with its race/ethnicity and marital status, the highest proportion at the top, and an error bar that shows each margin of error. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-8-answer
+#| echo: true
+ms_hh_svy |>
+  mutate(
+    race_ethnicity = case_when(
+      HISP != "01" ~ "Hispanic",
+      RAC1P == "1" ~ "White",
+      RAC1P == "2" ~ "Black",
+      .default = "Other"
+    ),
+    married = if_else(HHT == "1", "Married", "Not married")
+  ) |>
+  filter(race_ethnicity != "Other") |>
+  group_by(race_ethnicity, married) |>
+  summarize(prop_above_40 = survey_mean(GRPIP >= 40)) |>
+  mutate(prop_above_40_moe = prop_above_40_se * 1.645) |>
+  ggplot(aes(
+    x = prop_above_40,
+    y = reorder(paste(race_ethnicity, married, sep = ", "), prop_above_40)
+  )) +
+  geom_errorbar(aes(xmin = prop_above_40 - prop_above_40_moe,
+                    xmax = prop_above_40 + prop_above_40_moe),
+                width = 0.5) +
+  geom_point(size = 3, color = "navy")
+```
+
+###
+
+The plot effectively represents the uncertainty associated with estimates for the relatively small Hispanic population in Mississippi. The bar for unmarried Hispanic householders runs from 22 percent to 46 percent.
+
+### Exercise 9
+
+Improve the plot. Show the proportions as percentages, and add a title, axis labels, and a caption which names the source and says what the bars are. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-9
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show the proportions as percentages, and add a title, axis labels, and a caption which names the source and says what the bars are. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: margins-of-error-from-replicate-weights-9-answer
+#| echo: true
+#| fig-width: 8
+ms_hh_svy |>
+  mutate(
+    race_ethnicity = case_when(
+      HISP != "01" ~ "Hispanic",
+      RAC1P == "1" ~ "White",
+      RAC1P == "2" ~ "Black",
+      .default = "Other"
+    ),
+    married = if_else(HHT == "1", "Married", "Not married")
+  ) |>
+  filter(race_ethnicity != "Other") |>
+  group_by(race_ethnicity, married) |>
+  summarize(prop_above_40 = survey_mean(GRPIP >= 40)) |>
+  mutate(prop_above_40_moe = prop_above_40_se * 1.645) |>
+  ggplot(aes(
+    x = prop_above_40,
+    y = reorder(paste(race_ethnicity, married, sep = ", "), prop_above_40)
+  )) +
+  geom_errorbar(aes(xmin = prop_above_40 - prop_above_40_moe,
+                    xmax = prop_above_40 + prop_above_40_moe),
+                width = 0.5) +
+  geom_point(size = 3, color = "navy") +
+  scale_x_continuous(labels = scales::label_percent()) +
+  theme_minimal(base_size = 12.5) +
+  labs(
+    title = "Rent-burdened renter households in Mississippi",
+    subtitle = "Unmarried renters are burdened most; Hispanic estimates are least certain",
+    x = "Households paying 40 percent or more of income in gross rent",
+    y = NULL,
+    caption = "Bars show 90 percent margins of error. Source: 2024 1-year ACS PUMS"
+  )
+```
+
+###
+
+Computing margins of error around derived ACS estimates from PUMS data allows for familiar visualization of uncertainty in the ACS as shown earlier in this book. The bars for unmarried Black and unmarried White householders, 37 to 43 percent and 28 to 35 percent, do not overlap, so that gap is more than sampling error.
+
+## Summary
+
+This tutorial covered [Chapter 10: Analyzing Census microdata](https://walker-data.com/census-r/analyzing-census-microdata.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to tabulate ACS microdata with its household weights, check a tabulation against the published ACS estimate, map an estimate by PUMA, and use replicate weights with **tidycensus** and **srvyr** to give each estimate a standard error and a margin of error.
+
+For more on `get_pums()` and `to_survey()`, read the [Working with Census microdata](https://walker-data.com/tidycensus/articles/pums-data.html) article on the **tidycensus** website. For the Census Bureau's own account of PUMS weights and replicate weights, read its [PUMS documentation](https://www.census.gov/programs-surveys/acs/microdata/documentation.html).
+
+Many sentences in this tutorial come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show the table of PUMAs, your map, and your plot of margins of error. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show the table of PUMAs, your map, and your plot of margins of error. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/analyzing-census-microdata/blob/main/analysis.qmd
+```
+
+###
+
+The rich complexity of demographic data available in the PUMS samples allow for the estimation of statistical models to study a wide range of social processes. The family of modeling functions in the **survey** package should be used for modeling data in survey design objects, as they will take into account the replicate weights, survey design, and subpopulation structure.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/analyzing-census-microdata/
+```
+
+###
+
+Analysts will often want to use PUMS data and the tabulated aggregate ACS data in tandem as appropriate, as each data type offers complimentary strengths. You did so here: the published table gave the better count of Mississippi's renters, and the microdata gave a cross-tabulation that no published table has.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "analyzing-census-microdata")
+```

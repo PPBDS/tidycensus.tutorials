@@ -1,0 +1,929 @@
+---
+title: "The United States Census and the R Programming Language"
+subtitle: "Census counts, the hierarchy of Census geographies, and requests to the Census API."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 1
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the Census API. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+
+# blocks <- get_decennial(geography = "block", variables = "P1_001N",
+#                         state = "OR", county = "Benton", year = 2020,
+#                         sumfile = "pl") |>
+#   mutate(tract = str_sub(GEOID, 1, 11),
+#          block_group = str_sub(GEOID, 1, 12))
+# write_rds(blocks, "data/blocks.rds", compress = "xz")
+blocks <- read_rds("data/blocks.rds")
+
+# ca_2010 <- get_decennial(geography = "county", variables = "P001001",
+#                          state = "CA", year = 2010)
+# write_rds(ca_2010, "data/ca_2010.rds")
+ca_2010 <- read_rds("data/ca_2010.rds")
+
+# ca_2000 <- get_decennial(geography = "county", variables = "P001001",
+#                          state = "CA", year = 2000)
+# write_rds(ca_2000, "data/ca_2000.rds")
+ca_2000 <- read_rds("data/ca_2000.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 1: The United States Census and the R programming language](https://walker-data.com/census-r/the-united-states-census-and-the-r-programming-language.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn what the decennial Census and the American Community Survey are, how Census geographies nest inside one another, and how a request to the Census API is put together.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `census-and-r`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"The United States Census and the R Programming Language"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named census-and-r. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"The United States Census and the R Programming Language\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The United States Constitution mandates in Article I, Sections 2 and 9 that a complete enumeration of the US population be taken every 10 years. The first US Census was conducted in 1790, with enumerations taking place every 10 years since then.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[tidycensus](https://walker-data.com/tidycensus/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and tidycensus, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+```
+
+###
+
+In R, functions are generally available in *packages*, which are libraries of code designed to complete a related set of tasks. The task of **tidycensus**, written by the author of the book, is to send a request to the Census Bureau and hand back the answer as a tibble.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key with every request. Sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html). The Census Bureau emails you a link. Click it to activate the key.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key with every request. Sign up for a free one at the Census API key signup page. The Census Bureau emails you a link. Click it to activate the key. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+Users of the Census API through these software libraries will require a [Census API key](https://api.census.gov/data/key_signup.html), which is free and fast to acquire. Yours is saved, under the name `CENSUS_API_KEY`, in a file named `.Renviron` on this machine only, so a new Codespace needs the key installed again.
+
+## Blocks in Benton County
+
+The Census Bureau publishes its counts for a hierarchy of places, from the whole nation down to a single block. This topic takes one county, Benton County, Oregon, apart into its blocks and puts it back together.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get the total population of every Census block in Benton County, Oregon, from the 2020 decennial Census. The variable ID for total population is `P1_001N`, and it comes from the redistricting summary file, `pl`. Save the result as `blocks`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get the total population of every Census block in Benton County, Oregon, from the 2020 decennial Census. The variable ID for total population is P1_001N, and it comes from the redistricting summary file, pl. Save the result as blocks, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+blocks <- get_decennial(
+  geography = "block",
+  variables = "P1_001N",
+  state = "OR",
+  county = "Benton",
+  year = 2020,
+  sumfile = "pl"
+)
+
+blocks
+```
+
+```{r}
+#| label: blocks-in-benton-county-1-answer
+#| echo: false
+blocks |>
+  select(-tract, -block_group)
+```
+
+###
+
+The decennial US Census is intended to be a complete enumeration of the US population to assist with *apportionment*, which refers to the balanced arrangement of Congressional districts to ensure appropriate representation in the United States House of Representatives. Each of these 2,066 rows is a count of the people living on one block of Benton County on April 1, 2020.
+
+### Exercise 2
+
+A block's `GEOID` has 15 digits. The first 11 identify its tract, and the first 12 its block group. In that chunk, give `blocks` two new columns: `tract`, holding the first 11 characters of `GEOID`, and `block_group`, holding the first 12. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-2
+#| echo: false
+learnr2::question(
+  "A block's GEOID has 15 digits. The first 11 identify its tract, and the first 12 its block group. In that chunk, give blocks two new columns: tract, holding the first 11 characters of GEOID, and block_group, holding the first 12. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+blocks <- get_decennial(
+  geography = "block",
+  variables = "P1_001N",
+  state = "OR",
+  county = "Benton",
+  year = 2020,
+  sumfile = "pl"
+) |>
+  mutate(
+    tract = str_sub(GEOID, 1, 11),
+    block_group = str_sub(GEOID, 1, 12)
+  )
+
+blocks
+```
+
+```{r}
+#| label: blocks-in-benton-county-2-answer
+#| echo: false
+blocks
+```
+
+###
+
+The smallest unit at which data are made available from the decennial US Census is the *block,* and the smallest unit available in the ACS is the *block group*, which represents a collection of blocks. The `GEOID` of Block 1001, 410030001011001, is its state (41), its county (003), its tract (000101), and its block (1001), and the first digit of the block is its block group.
+
+### Exercise 3
+
+That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints, so that the chunk only creates `blocks`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-3
+#| echo: false
+learnr2::question(
+  "That request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints, so that the chunk only creates blocks. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+blocks <- get_decennial(
+  geography = "block",
+  variables = "P1_001N",
+  state = "OR",
+  county = "Benton",
+  year = 2020,
+  sumfile = "pl"
+) |>
+  mutate(
+    tract = str_sub(GEOID, 1, 11),
+    block_group = str_sub(GEOID, 1, 12)
+  )
+```
+
+###
+
+Before the 2010 decennial Census, 1 in 6 Americans also received the Census *long form*, which asked a wider range of demographic questions on income, education, language, housing, and more. The Census long form has since been replaced by the **American Community Survey**, which is now the premier source of detailed demographic information about the US population.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the saved `blocks`.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the saved blocks. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+ACS data are distinct from decennial Census data in that data represent *estimates* rather than precise counts, and in turn are characterized by *margins of error* around those estimates. Your table comes from the decennial Census, so it holds counts and has no column for a margin of error.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+The Census Bureau releases two ACS datasets to the public: the **1-year ACS**, which covers areas of population 65,000 and greater, and the **5-year ACS**, which is a moving average of data over a 5-year period that covers geographies down to the Census block group. So no ACS table could stand in for `blocks`: the ACS stops one level above it.
+
+### Exercise 6
+
+The Census Bureau's published 2020 population for Benton County as a whole is 95,184. Add a new chunk that adds up the population of every block in `blocks`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-6
+#| echo: false
+learnr2::question(
+  "The Census Bureau's published 2020 population for Benton County as a whole is 95,184. Add a new chunk that adds up the population of every block in blocks. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: blocks-in-benton-county-6-answer
+#| echo: true
+blocks |>
+  summarize(total = sum(value))
+```
+
+###
+
+The blocks add up to the county's published total, to the person, because each geography in the Census hierarchy *nests* within the one above it. This means that block groups are fully composed of Census blocks, Census tracts are fully composed of block groups, and so forth.
+
+### Exercise 7
+
+Replace the code in that chunk so that it counts the tracts, the block groups, and the blocks in Benton County. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it counts the tracts, the block groups, and the blocks in Benton County. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: blocks-in-benton-county-7-answer
+#| echo: true
+blocks |>
+  summarize(
+    tracts = n_distinct(tract),
+    block_groups = n_distinct(block_group),
+    blocks = n()
+  )
+```
+
+###
+
+Enumeration units are geographies at which Census data are tabulated. They include both *legal entities* such as states and counties, and *statistical entities* that are not official jurisdictions but used to standardize data tabulation.
+
+### Exercise 8
+
+Replace the code in that chunk so that it counts how many blocks have no residents at all. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-8
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it counts how many blocks have no residents at all. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: blocks-in-benton-county-8-answer
+#| echo: true
+blocks |>
+  count(empty = value == 0)
+```
+
+###
+
+Nearly a quarter of Benton County's blocks, 493 of 2,066, have nobody living on them. A block is whatever land lies between streets, streams, and other boundaries, so a patch of forest or a row of shops is a block too.
+
+### Exercise 9
+
+Replace the code in that chunk so that it plots the population of every unit at each of the three levels: one point for each tract, each block group, and each block, with the level on the x-axis and the population on the y-axis. Get the population of a tract or of a block group by adding up its blocks. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: blocks-in-benton-county-9
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it plots the population of every unit at each of the three levels: one point for each tract, each block group, and each block, with the level on the x-axis and the population on the y-axis. Get the population of a tract or of a block group by adding up its blocks. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: blocks-in-benton-county-9-answer
+#| echo: true
+bind_rows(
+  blocks |>
+    summarize(level = "Tract", pop = sum(value), .by = tract),
+  blocks |>
+    summarize(level = "Block group", pop = sum(value), .by = block_group),
+  blocks |>
+    transmute(level = "Block", pop = value)
+) |>
+  ggplot(aes(x = level, y = pop)) +
+  geom_jitter(width = 0.2, alpha = 0.3)
+```
+
+###
+
+The blocks are a smear along the bottom, because a block is small: half of them have 20 or fewer residents. A scale with equal steps cannot show units this different in size.
+
+### Exercise 10
+
+Improve the plot. Put the population on a log scale, order the levels from tract down to block, and add a title, axis labels, and a caption naming the source. A log scale cannot show zero, so have the caption say how many empty blocks are left out. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: blocks-in-benton-county-10
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put the population on a log scale, order the levels from tract down to block, and add a title, axis labels, and a caption naming the source. A log scale cannot show zero, so have the caption say how many empty blocks are left out. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: blocks-in-benton-county-10-answer
+#| echo: true
+bind_rows(
+  blocks |>
+    summarize(level = "Tract", pop = sum(value), .by = tract),
+  blocks |>
+    summarize(level = "Block group", pop = sum(value), .by = block_group),
+  blocks |>
+    transmute(level = "Block", pop = value)
+) |>
+  filter(pop > 0) |>
+  mutate(level = fct_relevel(level, "Tract", "Block group", "Block")) |>
+  ggplot(aes(x = level, y = pop)) +
+  geom_jitter(width = 0.2, alpha = 0.3, color = "navy") +
+  scale_y_log10(labels = scales::label_comma()) +
+  labs(
+    title = "Population of every tract, block group, and block in Benton County, Oregon",
+    subtitle = "A tract holds thousands of people, a block group about a thousand, a block a few dozen",
+    x = NULL,
+    y = "Population (log scale)",
+    caption = "Source: 2020 decennial Census. Not shown: 493 blocks with no residents."
+  )
+```
+
+###
+
+Tracts, block groups, and blocks nest, but not every Census geography fits inside a county, or even inside a state. A good example of this is the Zip Code Tabulation Area (ZCTA), which is used by the Census Bureau to represent postal code geographies in the US.
+
+### Exercise 11
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Plot the Census hierarchy in Benton County
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: blocks-in-benton-county-11
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Plot the Census hierarchy in Benton County In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+7d2c4e1 (HEAD -> main, origin/main) Plot the Census hierarchy in Benton County
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+A ZIP Code is a set of mail delivery routes, drawn with no regard for county lines. In turn, "ZCTAs in Benton County" does not have the same meaning as "Census tracts in Benton County", as the former will extend into neighboring counties whereas the latter will not.
+
+## California counties, 2000 and 2010
+
+US Census data are available from a variety of sources, both directly from the Census Bureau and also from third-party distributors. This topic asks the Census Bureau's API for the same count from two Censuses, ten years apart.
+
+### Exercise 1
+
+Add a new chunk, with `#| message: false`, that uses **tidycensus** to get the total population of every county in California from the 2010 decennial Census. The variable ID for total population is `P001001`. Save the result as `ca_2010`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: california-counties-2000-and-2010-1
+#| echo: false
+learnr2::question(
+  "Add a new chunk, with #| message: false, that uses tidycensus to get the total population of every county in California from the 2010 decennial Census. The variable ID for total population is P001001. Save the result as ca_2010, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ca_2010 <- get_decennial(
+  geography = "county",
+  variables = "P001001",
+  state = "CA",
+  year = 2010
+)
+
+ca_2010
+```
+
+```{r}
+#| label: california-counties-2000-and-2010-1-answer
+#| echo: false
+ca_2010
+```
+
+###
+
+Census APIs are characterized by an *API endpoint*, which is a base web address for a given Census dataset, and a *query*, which customizes the data returned from the API. For example, the API endpoint for the 2010 Decennial US Census is `https://api.census.gov/data/2010/dec/sf1`; an example query that requests total population data for all counties in California, `?get=P001001,NAME&for=county:*&in=state:06`, would be appended to the endpoint in a request to the Census API.
+
+### Exercise 2
+
+Add a second request to that chunk: the same variable for the same counties from the 2000 decennial Census, saved as `ca_2000`. Print it instead of `ca_2010`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: california-counties-2000-and-2010-2
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk: the same variable for the same counties from the 2000 decennial Census, saved as ca_2000. Print it instead of ca_2010. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+ca_2010 <- get_decennial(
+  geography = "county",
+  variables = "P001001",
+  state = "CA",
+  year = 2010
+)
+
+ca_2000 <- get_decennial(
+  geography = "county",
+  variables = "P001001",
+  state = "CA",
+  year = 2000
+)
+
+ca_2000
+```
+
+```{r}
+#| label: california-counties-2000-and-2010-2-answer
+#| echo: false
+ca_2000
+```
+
+###
+
+**tidycensus** builds that web address from your arguments: the year makes the endpoint, and the variable, the geography, and the state make the query. In most cases, users will interact with the Census API through *software libraries* that offer simplified programmatic access to the API's data resources.
+
+### Exercise 3
+
+Delete the line that prints `ca_2000`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: california-counties-2000-and-2010-3
+#| echo: false
+learnr2::question(
+  "Delete the line that prints ca_2000, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+ca_2010 <- get_decennial(
+  geography = "county",
+  variables = "P001001",
+  state = "CA",
+  year = 2010
+)
+
+ca_2000 <- get_decennial(
+  geography = "county",
+  variables = "P001001",
+  state = "CA",
+  year = 2000
+)
+```
+
+###
+
+The Census Bureau's website for looking up a table by hand, with no API, is [data.census.gov](https://data.census.gov/).
+
+![](images/fig-data-census-gov.png){fig-alt="Screenshot of data.census.gov showing a table of households by type, with an estimate and a margin of error for each of two Census tracts in Arkansas County, Arkansas." width=90%}
+
+The graphic above shows ACS table DP02 from the ACS Data Profile for Census tracts in Arkansas.
+
+### Exercise 4
+
+Add a new chunk that joins the two tables by `GEOID` and shows, for each county, its name, its 2000 population, its 2010 population, and the change between them as a proportion of the 2000 population, with the fastest-growing county first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: california-counties-2000-and-2010-4
+#| echo: false
+learnr2::question(
+  "Add a new chunk that joins the two tables by GEOID and shows, for each county, its name, its 2000 population, its 2010 population, and the change between them as a proportion of the 2000 population, with the fastest-growing county first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: california-counties-2000-and-2010-4-answer
+#| echo: true
+ca_2000 |>
+  select(GEOID, NAME, pop_2000 = value) |>
+  inner_join(
+    ca_2010 |>
+      select(GEOID, pop_2010 = value),
+    by = "GEOID"
+  ) |>
+  mutate(change = (pop_2010 - pop_2000) / pop_2000) |>
+  arrange(desc(change))
+```
+
+###
+
+Riverside County grew by 0.417, which is 41.7 percent, and Placer County by 40.3 percent. Every county has a `GEOID`, `06065` for Riverside County, which is 06 for California and 065 for the county, and all 58 found their match.
+
+### Exercise 5
+
+Replace the code in that chunk so that it puts the slowest-growing county first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: california-counties-2000-and-2010-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it puts the slowest-growing county first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: california-counties-2000-and-2010-5-answer
+#| echo: true
+ca_2000 |>
+  select(GEOID, NAME, pop_2000 = value) |>
+  inner_join(
+    ca_2010 |>
+      select(GEOID, pop_2010 = value),
+    by = "GEOID"
+  ) |>
+  mutate(change = (pop_2010 - pop_2000) / pop_2000) |>
+  arrange(change)
+```
+
+###
+
+Three counties lost residents between the two Censuses: Sierra, Plumas, and Alpine, all in the mountains of the Sierra Nevada. Alpine County, with 1,175 residents in 2010, is the smallest county in California.
+
+### Exercise 6
+
+Replace the code in that chunk so that it makes a scatter plot of the 58 counties, with 2000 population on the x-axis and the change on the y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: california-counties-2000-and-2010-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it makes a scatter plot of the 58 counties, with 2000 population on the x-axis and the change on the y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: california-counties-2000-and-2010-6-answer
+#| echo: true
+ca_2000 |>
+  select(GEOID, NAME, pop_2000 = value) |>
+  inner_join(
+    ca_2010 |>
+      select(GEOID, pop_2010 = value),
+    by = "GEOID"
+  ) |>
+  mutate(change = (pop_2010 - pop_2000) / pop_2000) |>
+  ggplot(aes(x = pop_2000, y = change)) +
+  geom_point()
+```
+
+###
+
+Los Angeles County, alone at the far right with 9.5 million residents in 2000, squeezes most of the other counties into the left edge of the plot. A log scale on the x-axis would spread them out.
+
+### Exercise 7
+
+Improve the plot. Put the 2000 population on a log scale with commas in its labels, show the changes as percentages, draw a line at zero, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: california-counties-2000-and-2010-7
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put the 2000 population on a log scale with commas in its labels, show the changes as percentages, draw a line at zero, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: california-counties-2000-and-2010-7-answer
+#| echo: true
+ca_2000 |>
+  select(GEOID, NAME, pop_2000 = value) |>
+  inner_join(
+    ca_2010 |>
+      select(GEOID, pop_2010 = value),
+    by = "GEOID"
+  ) |>
+  mutate(change = (pop_2010 - pop_2000) / pop_2000) |>
+  ggplot(aes(x = pop_2000, y = change)) +
+  geom_hline(yintercept = 0, color = "gray50") +
+  geom_point(size = 2, alpha = 0.6, color = "darkgreen") +
+  scale_x_log10(labels = scales::label_comma()) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Population change in California's 58 counties, 2000 to 2010",
+    subtitle = "Two counties grew by 40 percent, and three small mountain counties lost residents",
+    x = "Population in 2000 (log scale)",
+    y = "Change in population, 2000 to 2010",
+    caption = "Source: 2000 and 2010 decennial Censuses, US Census Bureau"
+  )
+```
+
+###
+
+California as a whole grew by 10 percent, from 33,871,648 residents to 37,253,956. The examples in this book largely focus on the **tidycensus** and **tigris** packages created by the author, which interact with several Census API endpoints and return geographic data for mapping and spatial analysis.
+
+## Summary
+
+This tutorial covered [Chapter 1: The United States Census and the R programming language](https://walker-data.com/census-r/the-united-states-census-and-the-r-programming-language.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned what the decennial Census and the American Community Survey are, how Census geographies nest inside one another, and how a request to the Census API is put together.
+
+For every geography the Census Bureau tabulates, and how each one nests, study its [diagram of the hierarchy of Census geographies](https://www.census.gov/programs-surveys/geography/guidance/hierarchy.html). For more on endpoints and queries, read the Census Bureau's [Census Data API User Guide](https://www.census.gov/data/developers/guidance/api-user-guide.html).
+
+Many sentences in this tutorial, and its figures, come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/census-and-r/blob/main/analysis.qmd
+```
+
+###
+
+Users who are comfortable dealing with data in bulk and want to download the raw data will instead prefer the US Census Bureau's FTP site, <https://www2.census.gov/programs-surveys/>. The image below shows the directory structure for the [2019 American Community Survey](https://www2.census.gov/programs-surveys/acs/summary_file/2019/data/), which is available by state or alternatively for the entire country.
+
+![](images/fig-census-ftp-site.png){fig-alt="Screenshot of a Census Bureau directory listing with folders such as 1_year_by_state, 5_year_by_state, and 5_year_entire_sf." width=60%}
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/census-and-r/
+```
+
+###
+
+Your key is not on that page or in your repo. **tidycensus** reads it from `.Renviron`, outside the project, which is where a key belongs.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "census-and-r")
+```

@@ -1,0 +1,999 @@
+---
+title: "Introduction to Census Microdata"
+subtitle: "ACS microdata with get_pums(): person and household weights, the PUMS data dictionary, and Public Use Microdata Areas."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 9
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(sf)
+knitr::opts_chunk$set(out.width = "90%")
+
+# Each object below was requested once and saved, so that this tutorial
+# renders without the web. Students make the live requests in their own
+# analysis.qmd. To refresh one, run its commented request and write_rds() line.
+# The Census API returns microdata rows in an order that changes from one
+# request to the next, so each request is sorted.
+
+# wy_pums_codes <- get_pums(variables = c("SEX", "AGEP", "HHT"), state = "WY",
+#                           survey = "acs1", year = 2019) |>
+#   arrange(SERIALNO, SPORDER)
+# write_rds(wy_pums_codes, "data/wy_pums_codes.rds", compress = "xz")
+wy_pums_codes <- read_rds("data/wy_pums_codes.rds")
+
+# wy_pums <- get_pums(variables = c("SEX", "AGEP", "HHT"), state = "WY",
+#                     survey = "acs1", year = 2019, recode = TRUE) |>
+#   arrange(SERIALNO, SPORDER)
+# write_rds(wy_pums, "data/wy_pums.rds", compress = "xz")
+wy_pums <- read_rds("data/wy_pums.rds")
+
+# wy_age_by_puma <- get_pums(variables = c("PUMA", "AGEP"), state = "WY",
+#                            survey = "acs5", year = 2019) |>
+#   arrange(SERIALNO, SPORDER)
+# write_rds(wy_age_by_puma, "data/wy_age_by_puma.rds", compress = "xz")
+wy_age_by_puma <- read_rds("data/wy_age_by_puma.rds")
+
+# wy_pumas <- pumas(state = "WY", cb = TRUE, year = 2019)
+# write_rds(wy_pumas, "data/wy_pumas.rds", compress = "xz")
+wy_pumas <- read_rds("data/wy_pumas.rds")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers [Chapter 9: Introduction to Census microdata](https://walker-data.com/census-r/introduction-to-census-microdata.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You will learn how to request American Community Survey microdata with **tidycensus**, use person and household weights to turn a sample of people into estimates, look up variables and their codes in the PUMS data dictionary, and map an estimate across Public Use Microdata Areas.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `introduction-to-microdata`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Introduction to Census Microdata"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named introduction-to-microdata. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Introduction to Census Microdata\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Every table in the earlier tutorials held estimates that the Census Bureau had already tabulated, with one row for a state, a county, or a tract. While these estimates are voluminous, they may not include the level of detail required by researchers, and they are limited to analyses appropriate for aggregate-level data.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[tidycensus](https://walker-data.com/tidycensus/)**, **[tigris](https://github.com/walkerke/tigris)**, and **[sf](https://r-spatial.github.io/sf/)**, with `#| message: false` so the startup messages stay out of the rendered page. After the libraries, add this line:
+
+```r
+options(tigris_use_cache = TRUE)
+```
+
+Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, tidycensus, tigris, and sf, with #| message: false so the startup messages stay out of the rendered page. After the libraries, add this line: options(tigris_use_cache = TRUE) Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(tidycensus)
+library(tigris)
+library(sf)
+
+options(tigris_use_cache = TRUE)
+```
+
+###
+
+American Community Survey microdata are available in **tidycensus** by using the `get_pums()` function, which communicates with the Census API much like other **tidycensus** functions and returns PUMS data. PUMS is the Census Bureau's Public Use Microdata Sample.
+
+### Exercise 3
+
+**tidycensus** gets its data from the Census API, which requires a key. If this machine does not have yours yet, sign up for a free one at the [Census API key signup page](https://api.census.gov/data/key_signup.html), and activate it from the email the Census Bureau sends you.
+
+In the R Terminal, run this command, with your own key in place of `YOUR-KEY-HERE`:
+
+```r
+tidycensus::census_api_key("YOUR-KEY-HERE", install = TRUE)
+```
+
+A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one.
+
+In the R Terminal, run `nzchar(Sys.getenv("CENSUS_API_KEY"))`. CP/CR.
+
+```{r}
+#| label: introduction-3
+#| echo: false
+learnr2::question(
+  "tidycensus gets its data from the Census API, which requires a key. If this machine does not have yours yet, sign up for a free one at the Census API key signup page, and activate it from the email the Census Bureau sends you. In the R Terminal, run this command, with your own key in place of YOUR-KEY-HERE: tidycensus::census_api_key(\"YOUR-KEY-HERE\", install = TRUE) A running R session does not see the key until it restarts. Close the R Terminal (the trash icon on its tab) and open a new one. In the R Terminal, run nzchar(Sys.getenv(\"CENSUS_API_KEY\")). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+[1] TRUE
+```
+
+###
+
+![](images/fig-mdat-tool.png){fig-alt="Screenshot of the Census Bureau's MDAT tool, on its Download tab, showing a bookmark address and two Census Data API queries for a custom table of PUMS records." width=90%}
+
+The migration of US Census data from American FactFinder to the data.census.gov tool integrated the Census Bureau's data download interface with its API. The Census Bureau's MDAT tool allows for flat file downloads of microdata along with API queries for microdata, marking the first time that microdata are available via the API.
+
+## One row, many people
+
+**Microdata** refer to individual-level data made available to researchers. This topic requests the microdata for Wyoming, the state with the fewest people, and works out how a few thousand rows can describe all of them.
+
+### Exercise 1
+
+Add a chunk, with `#| message: false`, that uses **tidycensus** to get microdata for Wyoming from the 2019 1-year ACS, with the variables for sex (`SEX`), age (`AGEP`), and household type (`HHT`). The Census API returns the rows in an order that changes from one request to the next, so sort the result by `SERIALNO` and then by `SPORDER`. Save it as `wy_pums`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-1
+#| echo: false
+learnr2::question(
+  "Add a chunk, with #| message: false, that uses tidycensus to get microdata for Wyoming from the 2019 1-year ACS, with the variables for sex (SEX), age (AGEP), and household type (HHT). The Census API returns the rows in an order that changes from one request to the next, so sort the result by SERIALNO and then by SPORDER. Save it as wy_pums, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+wy_pums <- get_pums(
+  variables = c("SEX", "AGEP", "HHT"),
+  state = "WY",
+  survey = "acs1",
+  year = 2019
+) |>
+  arrange(SERIALNO, SPORDER)
+
+wy_pums
+```
+
+```{r}
+#| label: one-row-many-people-1-answer
+#| echo: false
+wy_pums_codes
+```
+
+###
+
+The function returns just under 6,000 rows of data with our requested variables in the columns. Each of the 5,967 rows is one person who answered the survey, and five of the eight columns (`SERIALNO`, `SPORDER`, `WGTP`, `PWGTP`, and `ST`) are ones you did not ask for.
+
+### Exercise 2
+
+`HHT` and `SEX` hold codes such as `b`, `1`, and `2`. Change the request so that it also returns a label for each coded value. In place of the table, print a glimpse of `wy_pums`, with one line per column. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-2
+#| echo: false
+learnr2::question(
+  "HHT and SEX hold codes such as b, 1, and 2. Change the request so that it also returns a label for each coded value. In place of the table, print a glimpse of wy_pums, with one line per column. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+wy_pums <- get_pums(
+  variables = c("SEX", "AGEP", "HHT"),
+  state = "WY",
+  survey = "acs1",
+  year = 2019,
+  recode = TRUE
+) |>
+  arrange(SERIALNO, SPORDER)
+
+glimpse(wy_pums)
+```
+
+```{r}
+#| label: one-row-many-people-2-answer
+#| echo: false
+glimpse(wy_pums)
+```
+
+###
+
+Note that the dataset returns three new columns: `ST_label`, `HHT_label`, and `SEX_label` which include longer and more informative descriptions of the value labels. The first rows have an `HHT` of `b`, labeled `N/A (GQ/vacant)`, because these people live in group quarters, such as dormitories, nursing homes, and prisons, and not in households.
+
+### Exercise 3
+
+The request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints the glimpse, so that the chunk only creates `wy_pums`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-3
+#| echo: false
+learnr2::question(
+  "The request goes to the Census Bureau again on every render. The next three exercises cache it. First, clean up: delete the line that prints the glimpse, so that the chunk only creates wy_pums. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+wy_pums <- get_pums(
+  variables = c("SEX", "AGEP", "HHT"),
+  state = "WY",
+  survey = "acs1",
+  year = 2019,
+  recode = TRUE
+) |>
+  arrange(SERIALNO, SPORDER)
+```
+
+###
+
+`get_pums()` returns some technical variables by default without the user needing to request them specifically. These technical variables are essential for uniquely identifying observations in the dataset and eventually performing any analysis and modeling.
+
+### Exercise 4
+
+Add `#| cache: true` to the chunk. Render. Rendering creates an `analysis_cache` directory, which holds the saved `wy_pums`.
+
+In the bash Terminal, run `ls`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-4
+#| echo: false
+learnr2::question(
+  "Add #| cache: true to the chunk. Render. Rendering creates an analysis_cache directory, which holds the saved wy_pums. In the bash Terminal, run ls. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_cache  analysis_files  analysis.html  analysis.qmd
+```
+
+###
+
+The 1-year PUMS covers about 1 percent of the US population, whereas the 5-year PUMS covers about 5 percent; this means that microdata represent a smaller subset of the US population than the regular ACS. Wyoming's 5,967 rows are about 1 percent of its people.
+
+### Exercise 5
+
+The Source Control count just jumped, because Git sees every file in `analysis_cache` as new work. Add `analysis_cache` to your `.gitignore` on its own line.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-5
+#| echo: false
+learnr2::question(
+  "The Source Control count just jumped, because Git sees every file in analysis_cache as new work. Add analysis_cache to your .gitignore on its own line. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+analysis_cache
+```
+
+###
+
+The `get_pums()` function defaults to the 5-year ACS with `survey = "acs5"`; 1-year ACS data is available with `survey = "acs1"`. There is no 1-year file for 2020: the pandemic cut the response to the survey, and the Census Bureau did not release the regular 1-year ACS for that year.
+
+### Exercise 6
+
+Add a new chunk that shows two numbers: the number of rows in `wy_pums`, and the sum of the `PWGTP` column. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows two numbers: the number of rows in wy_pums, and the sum of the PWGTP column. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-6-answer
+#| echo: true
+wy_pums |>
+  summarize(rows = n(), people = sum(PWGTP))
+```
+
+###
+
+`PWGTP` is the person weight, and the weights sum to 578,759, the population of Wyoming in 2019, so the average row stands for 97 people. In turn, a row with a `PWGTP` value of 50 represents about 50 people in Wyoming with the same demographic characteristics of the "person" in that row.
+
+### Exercise 7
+
+Replace the code in that chunk so that it shows those two numbers, the rows and the sum of `PWGTP`, separately for males and females. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it shows those two numbers, the rows and the sum of PWGTP, separately for males and females. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-7-answer
+#| echo: true
+wy_pums |>
+  group_by(SEX_label) |>
+  summarize(rows = n(), people = sum(PWGTP))
+```
+
+###
+
+Counting rows says that Wyoming has 11 more women than men, and summing the weights says that it has 14,183 more men than women. Given that PUMS data are a *sample* of the US population, the weights columns must be used for analysis.
+
+### Exercise 8
+
+`SERIALNO` identifies a household, and `SPORDER` numbers the people in it. Replace the code in that chunk so that it shows the people in household `2019HU0456721`, with the columns `SPORDER`, `AGEP`, `SEX_label`, `HHT_label`, `WGTP`, and `PWGTP`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-8
+#| echo: false
+learnr2::question(
+  "SERIALNO identifies a household, and SPORDER numbers the people in it. Replace the code in that chunk so that it shows the people in household 2019HU0456721, with the columns SPORDER, AGEP, SEX_label, HHT_label, WGTP, and PWGTP. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-8-answer
+#| echo: true
+wy_pums |>
+  filter(SERIALNO == "2019HU0456721") |>
+  select(SPORDER, AGEP, SEX_label, HHT_label, WGTP, PWGTP)
+```
+
+###
+
+This household includes a woman aged 40, a man aged 45, and two children: a girl aged 8 and a boy aged 5. Notably, the household weight value, `WGTP`, is identical for all household members, whereas the person weight value, `PWGTP`, is not.
+
+### Exercise 9
+
+Every household has exactly one person whose `SPORDER` is 1. Replace the code in that chunk so that it keeps only those people and shows, for each household type, the number of rows and the number of households they stand for, which is the sum of `WGTP`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-9
+#| echo: false
+learnr2::question(
+  "Every household has exactly one person whose SPORDER is 1. Replace the code in that chunk so that it keeps only those people and shows, for each household type, the number of rows and the number of households they stand for, which is the sum of WGTP. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-9-answer
+#| echo: true
+wy_pums |>
+  filter(SPORDER == 1) |>
+  group_by(HHT_label) |>
+  summarize(rows = n(), households = sum(WGTP))
+```
+
+###
+
+For example, to determine the number of households in Wyoming, the dataset should be filtered to records where the `SPORDER` column is equal to 1 then summed over the `WGTP` column. The seven household types sum to 233,126 households, and the 186 people in group quarters add nothing, because their household weight is 0.
+
+### Exercise 10
+
+Replace the code in that chunk so that it puts each person in a ten-year age group (0-9, 10-19, and so on, ending with 80 and over), computes each group's share of the rows and its share of the people, and plots the two shares as side-by-side bars for each age group. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: one-row-many-people-10
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it puts each person in a ten-year age group (0-9, 10-19, and so on, ending with 80 and over), computes each group's share of the rows and its share of the people, and plots the two shares as side-by-side bars for each age group. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-10-answer
+#| echo: true
+wy_pums |>
+  mutate(
+    age_group = cut(
+      AGEP,
+      breaks = c(seq(0, 80, 10), Inf),
+      labels = c(paste0(seq(0, 70, 10), "-", seq(9, 79, 10)), "80+"),
+      right = FALSE
+    )
+  ) |>
+  group_by(age_group) |>
+  summarize(rows = n(), people = sum(PWGTP)) |>
+  mutate(rows = rows / sum(rows), people = people / sum(people)) |>
+  pivot_longer(c(rows, people), names_to = "share_of", values_to = "share") |>
+  ggplot(aes(x = age_group, y = share, fill = share_of)) +
+  geom_col(position = "dodge")
+```
+
+###
+
+In every age group under 50 the bar for people is taller than the bar for rows, and in every group from 50 up it is shorter. The sample holds more older people, and fewer younger people, than a miniature of Wyoming would.
+
+### Exercise 11
+
+Improve the plot. Show the shares as percentages, give the two sets of bars plain-language names in the legend, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: one-row-many-people-11
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show the shares as percentages, give the two sets of bars plain-language names in the legend, and add a title, axis labels, and a caption naming the source. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: one-row-many-people-11-answer
+#| echo: true
+#| fig-width: 8
+#| fig-height: 5
+wy_pums |>
+  mutate(
+    age_group = cut(
+      AGEP,
+      breaks = c(seq(0, 80, 10), Inf),
+      labels = c(paste0(seq(0, 70, 10), "-", seq(9, 79, 10)), "80+"),
+      right = FALSE
+    )
+  ) |>
+  group_by(age_group) |>
+  summarize(rows = n(), people = sum(PWGTP)) |>
+  mutate(rows = rows / sum(rows), people = people / sum(people)) |>
+  pivot_longer(c(rows, people), names_to = "share_of", values_to = "share") |>
+  ggplot(aes(x = age_group, y = share, fill = share_of)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  scale_fill_manual(
+    values = c(rows = "grey70", people = "steelblue"),
+    labels = c(rows = "Rows in the sample", people = "People in Wyoming")
+  ) +
+  labs(
+    title = "Wyoming's PUMS sample is older than Wyoming",
+    subtitle = "People aged 50 and over are 41% of the 5,967 rows but 36% of the 578,759 people",
+    x = "Age",
+    y = "Share of the total",
+    fill = NULL,
+    caption = "Source: 2019 1-year ACS Public Use Microdata Sample, US Census Bureau"
+  )
+```
+
+###
+
+Inferences about population characteristics can be made by summing over the weights columns. The Census Bureau sets the weights so that the weighted sample matches its own population estimates by age, sex, race, and Hispanic origin, which corrects for groups that end up in the sample more or less often than others.
+
+### Exercise 12
+
+Commit `analysis.qmd` and `.gitignore` with the message below, and push.
+
+```default
+Compare rows and weights in Wyoming's microdata
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: one-row-many-people-12
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd and .gitignore with the message below, and push. Compare rows and weights in Wyoming's microdata In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+7d3e5a1 (HEAD -> main, origin/main) Compare rows and weights in Wyoming's microdata
+a03f9b7 Create analysis.qmd
+9be04d2 Initial commit
+```
+
+###
+
+*Housing unit* rather than simply household-level analyses introduce an additional level of complexity, as housing units can be both occupied and vacant. To return vacant housing units along with person and household records, use the argument `return_vacant = TRUE`.
+
+## Age across the PUMAs of Wyoming
+
+To protect the people who answered, the microdata do not say which county or tract a person lives in. This topic uses the data dictionary to find the geography the microdata do carry, and then maps the age of Wyoming's residents across it.
+
+### Exercise 1
+
+**tidycensus** carries a data dictionary for the PUMS, a dataset named `pums_variables`. Add a new chunk that prints, for the 2019 5-year ACS, the code and the label of each variable whose label mentions `PUMA`, with one row per variable. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-1
+#| echo: false
+learnr2::question(
+  "tidycensus carries a data dictionary for the PUMS, a dataset named pums_variables. Add a new chunk that prints, for the 2019 5-year ACS, the code and the label of each variable whose label mentions PUMA, with one row per variable. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-1-answer
+#| echo: true
+pums_variables |>
+  filter(year == "2019", survey == "acs5", str_detect(var_label, "PUMA")) |>
+  distinct(var_code, var_label)
+```
+
+###
+
+`pums_variables` is a long-form dataset that organizes specific *value codes* by variable so you know what you can get with `get_pums()`. It lists 519 variables for the 2019 5-year ACS, and three of them hold a PUMA, or Public Use Microdata Area: the one a person lives in, the one they lived in a year ago (`MIGPUMA`), and the one they work in (`POWPUMA`).
+
+### Exercise 2
+
+Replace the code in that chunk so that it prints the rows of `pums_variables` for `AGEP` and `HHT` in the 2019 5-year ACS, with the columns `var_code`, `data_type`, `val_min`, `val_max`, and `val_label`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-2
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it prints the rows of pums_variables for AGEP and HHT in the 2019 5-year ACS, with the columns var_code, data_type, val_min, val_max, and val_label. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-2-answer
+#| echo: true
+pums_variables |>
+  filter(year == "2019", survey == "acs5", var_code %in% c("AGEP", "HHT")) |>
+  select(var_code, data_type, val_min, val_max, val_label)
+```
+
+###
+
+`val_min` and `val_max` provide information about the meaning of the data values. For categorical variables, these two columns will be the same; for numeric variables, they will give you the possible range of data values.
+
+### Exercise 3
+
+Replace the code in that chunk, and give the chunk `#| message: false`, so that it gets microdata for Wyoming from the 2015-2019 5-year ACS, with the variables `PUMA` and `AGEP`. Sort the result by `SERIALNO` and then by `SPORDER`, save it as `wy_age_by_puma`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-3
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk, and give the chunk #| message: false, so that it gets microdata for Wyoming from the 2015-2019 5-year ACS, with the variables PUMA and AGEP. Sort the result by SERIALNO and then by SPORDER, save it as wy_age_by_puma, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+wy_age_by_puma <- get_pums(
+  variables = c("PUMA", "AGEP"),
+  state = "WY",
+  survey = "acs5",
+  year = 2019
+) |>
+  arrange(SERIALNO, SPORDER)
+
+wy_age_by_puma
+```
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-3-answer
+#| echo: false
+wy_age_by_puma
+```
+
+###
+
+Public Use Microdata Areas (PUMAs) are the smallest available geographies at which records are identifiable in the PUMS datasets. The 5-year file has 29,238 rows for Wyoming, about five times as many as the 1-year file, so each row stands for about 20 people and not 97.
+
+### Exercise 4
+
+Add a second request to that chunk, which uses **tigris** to get the cartographic boundaries of Wyoming's PUMAs for 2019, saved as `wy_pumas`. In place of `wy_age_by_puma`, print the `PUMACE10` and `NAME10` columns of `wy_pumas`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-4
+#| echo: false
+learnr2::question(
+  "Add a second request to that chunk, which uses tigris to get the cartographic boundaries of Wyoming's PUMAs for 2019, saved as wy_pumas. In place of wy_age_by_puma, print the PUMACE10 and NAME10 columns of wy_pumas. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+wy_age_by_puma <- get_pums(
+  variables = c("PUMA", "AGEP"),
+  state = "WY",
+  survey = "acs5",
+  year = 2019
+) |>
+  arrange(SERIALNO, SPORDER)
+
+wy_pumas <- pumas(state = "WY", cb = TRUE, year = 2019)
+
+wy_pumas |>
+  select(PUMACE10, NAME10)
+```
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-4-answer
+#| echo: false
+wy_pumas |>
+  select(PUMACE10, NAME10)
+```
+
+###
+
+PUMAs are redrawn with each decennial US Census, and typically are home to between 100,000 - 200,000 people when drawn, although some may be much larger by the end of a Census cycle. The column names end in `10` because these are the PUMAs drawn after the 2010 Census, which the PUMS used through 2021.
+
+### Exercise 5
+
+Delete the lines that print, so that the chunk only creates `wy_age_by_puma` and `wy_pumas`, and add `#| cache: true` to the chunk. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-5
+#| echo: false
+learnr2::question(
+  "Delete the lines that print, so that the chunk only creates wy_age_by_puma and wy_pumas, and add #| cache: true to the chunk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+#| cache: true
+wy_age_by_puma <- get_pums(
+  variables = c("PUMA", "AGEP"),
+  state = "WY",
+  survey = "acs5",
+  year = 2019
+) |>
+  arrange(SERIALNO, SPORDER)
+
+wy_pumas <- pumas(state = "WY", cb = TRUE, year = 2019)
+```
+
+###
+
+When only subsets of data are required for an analysis, the `variables_filter` argument can return a subset of data from the API, reducing long download times. Asking for Wyoming's women aged 30 to 49 with `variables_filter = list(SEX = 2, AGEP = 30:49)` returns 3,307 rows in place of 29,238.
+
+### Exercise 6
+
+Add a new chunk that shows, for each PUMA, the number of rows, the number of people they stand for, and the percent of those people who are 65 or older. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-6
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows, for each PUMA, the number of rows, the number of people they stand for, and the percent of those people who are 65 or older. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-6-answer
+#| echo: true
+wy_age_by_puma |>
+  group_by(PUMA) |>
+  summarize(
+    rows = n(),
+    people = sum(PWGTP),
+    pct_65_up = 100 * sum(PWGTP[AGEP >= 65]) / sum(PWGTP)
+  )
+```
+
+###
+
+In large cities, a PUMA will represent a collection of nearby neighborhoods; in rural areas, it might represent several counties across a large area of a state. Wyoming needs only five, each with between 102,593 and 136,718 people, and the share aged 65 and over runs from 14.3% in `00300` to 19.1% in `00100`.
+
+### Exercise 7
+
+Replace the code in that chunk so that it joins the percent aged 65 and over for each PUMA to `wy_pumas`, and maps the PUMAs with that percent as the fill color. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it joins the percent aged 65 and over for each PUMA to wy_pumas, and maps the PUMAs with that percent as the fill color. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-7-answer
+#| echo: true
+wy_pumas |>
+  left_join(
+    wy_age_by_puma |>
+      group_by(PUMA) |>
+      summarize(pct_65_up = 100 * sum(PWGTP[AGEP >= 65]) / sum(PWGTP)),
+    by = c("PUMACE10" = "PUMA")
+  ) |>
+  ggplot(aes(fill = pct_65_up)) +
+  geom_sf()
+```
+
+###
+
+There are five PUMAs in Wyoming, largely covering large rural areas of the state, although the smallest PUMA by area covers the more urban southeast corner of the state. That corner is Laramie and Albany counties, home to Cheyenne and to the University of Wyoming, and it has the lowest share of residents aged 65 and over.
+
+### Exercise 8
+
+Improve the map. Label each PUMA with its percent, remove the axes and the grey background, give the legend a plain-language title, and add a title and a caption naming the source. Add a subtitle which states the main thing you learn from the map. Placing a label inside a shape whose coordinates are longitude and latitude sets off a harmless warning, so give the chunk `#| warning: false`. Render.
+
+Take a screenshot of the map in your rendered page and paste it below.
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-8
+#| echo: false
+learnr2::question(
+  "Improve the map. Label each PUMA with its percent, remove the axes and the grey background, give the legend a plain-language title, and add a title and a caption naming the source. Add a subtitle which states the main thing you learn from the map. Placing a label inside a shape whose coordinates are longitude and latitude sets off a harmless warning, so give the chunk #| warning: false. Render. Take a screenshot of the map in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: age-across-the-pumas-of-wyoming-8-answer
+#| echo: true
+#| warning: false
+#| fig-width: 8
+#| fig-height: 6
+wy_pumas |>
+  left_join(
+    wy_age_by_puma |>
+      group_by(PUMA) |>
+      summarize(pct_65_up = 100 * sum(PWGTP[AGEP >= 65]) / sum(PWGTP)),
+    by = c("PUMACE10" = "PUMA")
+  ) |>
+  ggplot(aes(fill = pct_65_up)) +
+  geom_sf() +
+  geom_sf_label(aes(label = paste0(round(pct_65_up, 1), "%")), fill = "white") +
+  scale_fill_distiller(
+    palette = "Blues", direction = 1,
+    labels = scales::label_percent(scale = 1)
+  ) +
+  theme_void() +
+  labs(
+    title = "Share of residents aged 65 and over in Wyoming's five PUMAs",
+    subtitle = "The PUMA along the northern and western borders is the oldest, and the southeast corner the youngest",
+    fill = "65 and over",
+    caption = "Source: 2015-2019 5-year ACS Public Use Microdata Sample, US Census Bureau"
+  )
+```
+
+###
+
+The `puma` argument in `get_pums()` can also be used to obtain data for a specific PUMA or multiple PUMAs. PUMA IDs are replicated across states, so the `PUMA` column should be combined with the `ST` column to uniquely identify PUMAs when performing multi-state analyses.
+
+## Summary
+
+This tutorial covered [Chapter 9: Introduction to Census microdata](https://walker-data.com/census-r/introduction-to-census-microdata.html) from [*Analyzing US Census Data: Methods, Maps, and Models in R*](https://walker-data.com/census-r/) by Kyle Walker. You have learned how to request American Community Survey microdata with **tidycensus**, use person and household weights to turn a sample of people into estimates, look up variables and their codes in the PUMS data dictionary, and map an estimate across Public Use Microdata Areas.
+
+For more on `get_pums()`, read the [Working with Census microdata](https://walker-data.com/tidycensus/articles/pums-data.html) article on the **tidycensus** website. For the Census Bureau's own account of the files, including how the weights are made, read its [PUMS documentation](https://www.census.gov/programs-surveys/acs/microdata/documentation.html).
+
+Many sentences in this tutorial, and its figures, come from the chapter, unaltered, used under the book's [CC BY-NC-ND 4.0 license](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
+### Exercise 1
+
+Render one last time. Your page should show your plot of rows and people by age, and your map of Wyoming's PUMAs. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your plot of rows and people by age, and your map of Wyoming's PUMAs. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/introduction-to-microdata/blob/main/analysis.qmd
+```
+
+###
+
+![](images/fig-ipums-home.png){fig-alt="Screenshot of the IPUMS home page, with links to IPUMS USA, IPUMS CPS, IPUMS International, and other collections." width=90%}
+
+IPUMS includes Decennial US Census and ACS microdata (IPUMS USA), microdata from the Current Population Survey (IPUMS CPS), and over 100 countries around the world (IPUMS International). IPUMS releases microdata that are *harmonized,* which means that changing variable definitions over time are aligned by the IPUMS team to allow for coherent longitudinal analysis.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/introduction-to-microdata/
+```
+
+###
+
+The Census Bureau also operates a network of [Federal Statistical Research Data Centers](https://www.census.gov/about/adrm/fsrdc.html) (FSRDCs) around the country that grant access to microdata with larger sample sizes and greater demographic detail. To work at one of these centers, researchers must get special government clearance and have an approved proposal with the US Census Bureau.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "introduction-to-microdata")
+```
